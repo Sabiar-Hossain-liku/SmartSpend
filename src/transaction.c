@@ -47,6 +47,24 @@ int addTransaction(TransactionList *list, const char *desc, const char *cat,
     return 1;
 }
 
+int updateTransaction(TransactionList *list, int id, const char *desc,
+                      const char *cat, double amount, time_t date,
+                      int isRecurring) {
+    Transaction *t = findTransaction(list, id);
+    if (t == NULL) return 0;
+
+    t->amount      = amount;
+    t->date        = date;
+    t->isRecurring = isRecurring;
+
+    strncpy(t->description, desc ? desc : "", MAX_DESC_LEN - 1);
+    t->description[MAX_DESC_LEN - 1] = '\0';
+
+    strncpy(t->category, cat ? cat : "Other", MAX_CAT_LEN - 1);
+    t->category[MAX_CAT_LEN - 1] = '\0';
+    return 1;
+}
+
 int deleteTransaction(TransactionList *list, int id) {
     for (int i = 0; i < list->count; i++) {
         if (list->items[i].id == id) {
