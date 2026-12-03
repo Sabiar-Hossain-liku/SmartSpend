@@ -24,50 +24,127 @@ static void readLine(char *buf, int maxLen) {
     }
 }
 
+static int promptVerifyEmailCli(User *outUser, const char *userOrEmail,
+                                int sentViaSmtp) {
+    char code[32];
+    char err[128];
+
+    printf("\n--- Verify Email Address ---\n");
+    if (sentViaSmtp) {
+        printf("A 6-digit verification code was emailed to you.\n");
+    } else {
+        printf("Verification mail saved to: %s\n", getOutboxFile());
+        printf("(Configure option [4] SMTP Mail to send real emails.)\n");
+    }
+
+    while (1) {
+        printf("Enter 6-digit code (or 'resend' / 'cancel'): ");
+        readLine(code, sizeof(code));
+
+        if (strcmp(code, "cancel") == 0 || strcmp(code, "0") == 0) {
+            return 0;
+        }
+        if (strcmp(code, "resend") == 0) {
+            int smtpOk = 0;
+            if (resendVerificationCode(userOrEmail, &smtpOk, err, sizeof(err))) {
+                printf("New verification code sent (%s).\n",
+                       smtpOk ? "emailed via SMTP" : getOutboxFile());
+            } else {
+                printf("Resend failed: %s\n", err);
+            }
+            continue;
+        }
+        if (verifyUserEmail(userOrEmail, code, outUser, err, sizeof(err))) {
+            printf("Email verified! Signed in as %s (@%s).\n",
+                   outUser->displayName, outUser->username);
+            return 1;
+        }
+        printf("Verification failed: %s\n", err);
+    }
+}
+
+static void configureSmtpCli(void) {
+    char host[128], portStr[16], sender[MAX_EMAIL_LEN], pass[128];
+    printf("\n--- Optional SMTP Mail Setup ---\n");
+    printf("SMTP Host [smtp.gmail.com]: ");
+    readLine(host, sizeof(host));
+    if (host[0] == '\0') strncpy(host, "smtp.gmail.com", sizeof(host) - 1);
+
+    printf("SMTP Port [587]: ");
+    readLine(portStr, sizeof(portStr));
+    int port = (portStr[0] != '\0') ? atoi(portStr) : 587;
+
+    printf("Sender Email: ");
+    readLine(sender, sizeof(sender));
+
+    printf("App Password: ");
+    readLine(pass, sizeof(pass));
+
+    if (saveSmtpConfig(host, port, sender, pass)) {
+        printf("SMTP settings saved to %s.\n", SMTP_CONFIG_FILE);
+    } else {
+        printf("Failed to save SMTP settings (check all fields).\n");
+    }
+}
+
 int runAuthCli(User *outUser) {
     char choiceStr[16];
 
     while (1) {
         printf("\n=====================================================\n");
-        printf("         SmartSpend — Account Authentication         \n");
+        printf("         SmartSpend - Account Authentication         \n");
         printf("=====================================================\n");
-        printf("  [1] Login to Existing Account\n");
-        printf("  [2] Register New Account\n");
+        printf("  [1] Login (Username or Email)\n");
+        printf("  [2] Register New Account (with Email Verify)\n");
+        printf("  [3] Verify Pending Email Code\n");
+        printf("  [4] SMTP Mail Settings (%s)\n",
+               hasSmtpConfig() ? "Configured" : "Local Outbox");
         printf("  [0] Exit\n");
         printf("=====================================================\n");
-        printf("Enter your choice [0-2]: ");
+        printf("Enter your choice [0-4]: ");
         readLine(choiceStr, sizeof(choiceStr));
 
         if (choiceStr[0] == '0') {
             return 0;
         } else if (choiceStr[0] == '1') {
-            char username[MAX_USERNAME_LEN];
+            char loginId[MAX_EMAIL_LEN];
             char password[64];
             char err[128];
 
             printf("\n--- Login ---\n");
-            printf("Username: ");
-            readLine(username, sizeof(username));
+            printf("Username or Email: ");
+            readLine(loginId, sizeof(loginId));
             printf("Password: ");
             readLine(password, sizeof(password));
 
-            if (loginUser(username, password, outUser, err, sizeof(err))) {
+            int status = loginUser(loginId, password, outUser, err, sizeof(err));
+            if (status == 1) {
                 printf("Welcome back, %s (@%s)!\n", outUser->displayName, outUser->username);
                 return 1;
+            }
+            if (status == -1) {
+                printf("%s\n", err);
+                if (promptVerifyEmailCli(outUser, loginId, 0))
+                    return 1;
+                continue;
             }
             printf("Login failed: %s\n", err);
         } else if (choiceStr[0] == '2') {
             char username[MAX_USERNAME_LEN];
             char displayName[MAX_NAME_LEN];
+            char email[MAX_EMAIL_LEN];
             char password[64];
             char confirm[64];
             char err[128];
+            int sentViaSmtp = 0;
 
             printf("\n--- Register New Account ---\n");
             printf("Username (3-31 chars, letters/digits/_/-/.): ");
             readLine(username, sizeof(username));
             printf("Display Name (e.g. Sabiar Liku): ");
             readLine(displayName, sizeof(displayName));
+            printf("Email Address: ");
+            readLine(email, sizeof(email));
             printf("Password (min 4 chars): ");
             readLine(password, sizeof(password));
             printf("Confirm Password: ");
@@ -78,15 +155,24 @@ int runAuthCli(User *outUser) {
                 continue;
             }
 
-            if (registerUser(username, displayName, password, err, sizeof(err))) {
-                loginUser(username, password, outUser, err, sizeof(err));
-                printf("Account created! Signed in as %s (@%s).\n",
-                       outUser->displayName, outUser->username);
-                return 1;
+            if (registerUser(username, displayName, email, password,
+                             &sentViaSmtp, err, sizeof(err))) {
+                printf("Account created! Please verify your email (%s).\n", email);
+                if (promptVerifyEmailCli(outUser, username, sentViaSmtp))
+                    return 1;
+            } else {
+                printf("Registration failed: %s\n", err);
             }
-            printf("Registration failed: %s\n", err);
+        } else if (choiceStr[0] == '3') {
+            char loginId[MAX_EMAIL_LEN];
+            printf("\nUsername or Email to verify: ");
+            readLine(loginId, sizeof(loginId));
+            if (promptVerifyEmailCli(outUser, loginId, 0))
+                return 1;
+        } else if (choiceStr[0] == '4') {
+            configureSmtpCli();
         } else {
-            printf("Invalid choice. Please enter 0, 1, or 2.\n");
+            printf("Invalid choice. Please enter 0-4.\n");
         }
     }
 }

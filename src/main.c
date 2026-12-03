@@ -48,6 +48,8 @@ static LRESULT CALLBACK AddTransWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK SetBudgetWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK EntryHistWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK AuthWndProc(HWND, UINT, WPARAM, LPARAM);
+static LRESULT CALLBACK VerifyEmailWndProc(HWND, UINT, WPARAM, LPARAM);
+static LRESULT CALLBACK SmtpConfigWndProc(HWND, UINT, WPARAM, LPARAM);
 
 /* ── Dialog control IDs ───────────────────────────────── */
 #define DLG_DESC      1001
@@ -65,13 +67,35 @@ static LRESULT CALLBACK AuthWndProc(HWND, UINT, WPARAM, LPARAM);
 #define AUTH_TAB_REG   1102
 #define AUTH_USER      1103
 #define AUTH_NAME      1104
-#define AUTH_PASS      1105
-#define AUTH_PASS2     1106
-#define AUTH_ERR       1107
-#define AUTH_SUBMIT    1108
-#define AUTH_EXIT      1109
-#define AUTH_LBL_NAME  1110
-#define AUTH_LBL_PASS2 1111
+#define AUTH_EMAIL     1105
+#define AUTH_PASS      1106
+#define AUTH_PASS2     1107
+#define AUTH_ERR       1108
+#define AUTH_SUBMIT    1109
+#define AUTH_EXIT      1110
+#define AUTH_SMTP_BTN  1111
+#define AUTH_LBL_USER  1112
+#define AUTH_LBL_NAME  1113
+#define AUTH_LBL_EMAIL 1114
+#define AUTH_LBL_PASS  1115
+#define AUTH_LBL_PASS2 1116
+
+/* Verify email dialog control IDs */
+#define VERIFY_CODE    1201
+#define VERIFY_ERR     1202
+#define VERIFY_OK      1203
+#define VERIFY_RESEND  1204
+#define VERIFY_OUTBOX  1205
+#define VERIFY_BACK    1206
+#define VERIFY_STATUS  1207
+
+/* SMTP setup dialog control IDs */
+#define SMTP_HOST      1301
+#define SMTP_PORT      1302
+#define SMTP_USER      1303
+#define SMTP_PASS      1304
+#define SMTP_SAVE      1305
+#define SMTP_CANCEL    1306
 
 typedef struct {
     int    editMode;
@@ -101,10 +125,19 @@ typedef struct {
     User user;
 } AuthDialogData;
 
-static AddTransData   g_addData;
-static SetBudgetData  g_budgetData;
-static EntryHistData  g_entryHistData;
-static AuthDialogData g_authData;
+typedef struct {
+    char username[MAX_USERNAME_LEN];
+    char email[MAX_EMAIL_LEN];
+    int  sentViaSmtp;
+    int  verified;
+    User user;
+} VerifyDialogData;
+
+static AddTransData     g_addData;
+static SetBudgetData    g_budgetData;
+static EntryHistData    g_entryHistData;
+static AuthDialogData   g_authData;
+static VerifyDialogData g_verifyData;
 
 /* ── Sample data ──────────────────────────────────────── */
 static void addSampleData(TransactionList *list) {
@@ -236,16 +269,299 @@ static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h
     }
 }
 
+/* ── SMTP Config Dialog ───────────────────────────────── */
+static LRESULT CALLBACK SmtpConfigWndProc(HWND hwnd, UINT msg,
+                                          WPARAM wParam, LPARAM lParam) {
+    static HWND hHost, hPort, hSender, hPass;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hInst = GetModuleHandle(NULL);
+        char host[128] = "smtp.gmail.com";
+        char sender[MAX_EMAIL_LEN] = "";
+        char pass[128] = "";
+        int port = 587;
+        loadSmtpConfig(host, sizeof(host), &port,
+                       sender, sizeof(sender), pass, sizeof(pass));
+
+        char portBuf[16];
+        snprintf(portBuf, sizeof(portBuf), "%d", port > 0 ? port : 587);
+
+        HWND hInfo = CreateWindowEx(0, "STATIC",
+            "Optional: Configure SMTP (e.g. Gmail App Password) to send real verification emails.",
+            WS_CHILD | WS_VISIBLE, 18, 12, 394, 30, hwnd, NULL, hInst, NULL);
+        SendMessage(hInfo, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+        int y = 52, lw = 120, ex = 144, ew = 266;
+
+        HWND hL1 = CreateWindowEx(0, "STATIC", "SMTP Host:",
+            WS_CHILD | WS_VISIBLE, 18, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hHost = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", host,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            ex, y, ew, 24, hwnd, (HMENU)SMTP_HOST, hInst, NULL);
+        y += 36;
+
+        HWND hL2 = CreateWindowEx(0, "STATIC", "SMTP Port:",
+            WS_CHILD | WS_VISIBLE, 18, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hPort = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", portBuf,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER,
+            ex, y, 90, 24, hwnd, (HMENU)SMTP_PORT, hInst, NULL);
+        y += 36;
+
+        HWND hL3 = CreateWindowEx(0, "STATIC", "Sender Email:",
+            WS_CHILD | WS_VISIBLE, 18, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hSender = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", sender,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            ex, y, ew, 24, hwnd, (HMENU)SMTP_USER, hInst, NULL);
+        y += 36;
+
+        HWND hL4 = CreateWindowEx(0, "STATIC", "App Password:",
+            WS_CHILD | WS_VISIBLE, 18, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hPass = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", pass,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
+            ex, y, ew, 24, hwnd, (HMENU)SMTP_PASS, hInst, NULL);
+        y += 44;
+
+        HWND hSave = CreateWindowEx(0, "BUTTON", "Save Settings",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            ex, y, 130, 32, hwnd, (HMENU)SMTP_SAVE, hInst, NULL);
+        HWND hCan = CreateWindowEx(0, "BUTTON", "Cancel",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            ex + 140, y, 80, 32, hwnd, (HMENU)SMTP_CANCEL, hInst, NULL);
+
+        SendMessage(hL1,     WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hL2,     WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hL3,     WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hL4,     WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hHost,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hPort,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hSender, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hPass,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hSave,   WM_SETFONT, (WPARAM)g_app.hFontBold,    TRUE);
+        SendMessage(hCan,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        SetFocus(hSender);
+        return 0;
+    }
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case SMTP_SAVE: {
+            char host[128], portStr[16], sender[MAX_EMAIL_LEN], pass[128];
+            GetWindowText(hHost,   host,    sizeof(host));
+            GetWindowText(hPort,   portStr, sizeof(portStr));
+            GetWindowText(hSender, sender,  sizeof(sender));
+            GetWindowText(hPass,   pass,    sizeof(pass));
+            int port = atoi(portStr);
+            if (!saveSmtpConfig(host, port, sender, pass)) {
+                MessageBox(hwnd, "Please fill in all SMTP fields with a valid port.",
+                           "SMTP Setup", MB_OK | MB_ICONWARNING);
+                return 0;
+            }
+            MessageBox(hwnd, "SMTP settings saved! Real verification emails are now enabled.",
+                       "SMTP Setup", MB_OK | MB_ICONINFORMATION);
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        case SMTP_CANCEL:
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+/* ── Verify Email Dialog ──────────────────────────────── */
+static void openOutboxViewer(void) {
+    char cmd[320];
+    snprintf(cmd, sizeof(cmd), "notepad.exe \"%s\"", getOutboxFile());
+    STARTUPINFO si = {0};
+    PROCESS_INFORMATION pi = {0};
+    si.cb = sizeof(si);
+    if (CreateProcess(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+}
+
+static LRESULT CALLBACK VerifyEmailWndProc(HWND hwnd, UINT msg,
+                                           WPARAM wParam, LPARAM lParam) {
+    static HWND hStatus, hCode, hErr;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hInst = GetModuleHandle(NULL);
+
+        HWND hTitle = CreateWindowEx(0, "STATIC", "Verify Your Email Address",
+            WS_CHILD | WS_VISIBLE, 20, 14, 400, 24, hwnd, NULL, hInst, NULL);
+        SendMessage(hTitle, WM_SETFONT, (WPARAM)g_app.hFontTitle, TRUE);
+
+        char targetBuf[160];
+        snprintf(targetBuf, sizeof(targetBuf),
+                 "Account: @%s   |   Email: %s",
+                 g_verifyData.username, g_verifyData.email);
+        HWND hTarget = CreateWindowEx(0, "STATIC", targetBuf,
+            WS_CHILD | WS_VISIBLE, 20, 44, 400, 20, hwnd, NULL, hInst, NULL);
+        SendMessage(hTarget, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+
+        char deliveryBuf[200];
+        if (g_verifyData.sentViaSmtp) {
+            snprintf(deliveryBuf, sizeof(deliveryBuf),
+                     "A 6-digit verification code has been emailed to %s.",
+                     g_verifyData.email);
+        } else {
+            snprintf(deliveryBuf, sizeof(deliveryBuf),
+                     "Verification email saved to %s (click 'View Mail' to open).",
+                     getOutboxFile());
+        }
+        hStatus = CreateWindowEx(0, "STATIC", deliveryBuf,
+            WS_CHILD | WS_VISIBLE, 20, 70, 400, 32, hwnd, (HMENU)VERIFY_STATUS, hInst, NULL);
+        SendMessage(hStatus, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+        HWND hLC = CreateWindowEx(0, "STATIC", "6-Digit Code:",
+            WS_CHILD | WS_VISIBLE, 20, 118, 120, 20, hwnd, NULL, hInst, NULL);
+        hCode = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_NUMBER,
+            148, 115, 272, 26, hwnd, (HMENU)VERIFY_CODE, hInst, NULL);
+        SendMessage(hLC,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hCode, WM_SETFONT, (WPARAM)g_app.hFontBold,    TRUE);
+
+        hErr = CreateWindowEx(0, "STATIC", "",
+            WS_CHILD | WS_VISIBLE, 20, 154, 400, 22, hwnd, (HMENU)VERIFY_ERR, hInst, NULL);
+        SendMessage(hErr, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+        HWND hVerify = CreateWindowEx(0, "BUTTON", "Verify Email",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            20, 192, 110, 34, hwnd, (HMENU)VERIFY_OK, hInst, NULL);
+        HWND hResend = CreateWindowEx(0, "BUTTON", "Resend Code",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            138, 192, 102, 34, hwnd, (HMENU)VERIFY_RESEND, hInst, NULL);
+        HWND hOutbox = CreateWindowEx(0, "BUTTON", "View Mail",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            248, 192, 92, 34, hwnd, (HMENU)VERIFY_OUTBOX, hInst, NULL);
+        HWND hBack = CreateWindowEx(0, "BUTTON", "Back",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            348, 192, 72, 34, hwnd, (HMENU)VERIFY_BACK, hInst, NULL);
+
+        SendMessage(hVerify, WM_SETFONT, (WPARAM)g_app.hFontBold,    TRUE);
+        SendMessage(hResend, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hOutbox, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hBack,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        SetFocus(hCode);
+        return 0;
+    }
+
+    case WM_CTLCOLORSTATIC: {
+        HDC hdcStatic = (HDC)wParam;
+        HWND hCtl = (HWND)lParam;
+        if (hCtl == hErr) {
+            SetTextColor(hdcStatic, CLR_RED);
+            SetBkMode(hdcStatic, TRANSPARENT);
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        }
+        if (hCtl == hStatus) {
+            SetTextColor(hdcStatic, CLR_GREEN);
+            SetBkMode(hdcStatic, TRANSPARENT);
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        }
+        break;
+    }
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case VERIFY_OK: {
+            char code[32], err[128];
+            GetWindowText(hCode, code, sizeof(code));
+            if (verifyUserEmail(g_verifyData.username, code,
+                                &g_verifyData.user, err, sizeof(err))) {
+                g_verifyData.verified = 1;
+                DestroyWindow(hwnd);
+            } else {
+                SetWindowText(hErr, err);
+            }
+            return 0;
+        }
+        case VERIFY_RESEND: {
+            int smtpOk = 0;
+            char err[128], msgBuf[192];
+            if (resendVerificationCode(g_verifyData.username, &smtpOk,
+                                       err, sizeof(err))) {
+                if (smtpOk) {
+                    snprintf(msgBuf, sizeof(msgBuf),
+                             "New verification code sent to %s via SMTP.",
+                             g_verifyData.email);
+                } else {
+                    snprintf(msgBuf, sizeof(msgBuf),
+                             "New verification code saved to %s.",
+                             getOutboxFile());
+                }
+                SetWindowText(hStatus, msgBuf);
+                SetWindowText(hErr, "");
+            } else {
+                SetWindowText(hErr, err);
+            }
+            return 0;
+        }
+        case VERIFY_OUTBOX:
+            openOutboxViewer();
+            return 0;
+        case VERIFY_BACK:
+            g_verifyData.verified = 0;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        g_verifyData.verified = 0;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
 /* ── Auth (Login & Registration) Dialog ───────────────── */
 static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
-                             HWND hLblName, HWND hName,
+                             HWND hLblUser, HWND hLblName, HWND hName,
+                             HWND hLblEmail, HWND hEmail,
+                             HWND hLblPass, HWND hPass,
                              HWND hLblPass2, HWND hPass2,
-                             HWND hSubmit, HWND hErr) {
+                             HWND hMailBtn, HWND hSubmit, HWND hExit,
+                             HWND hErr) {
     int reg = g_authData.isRegisterMode;
     ShowWindow(hLblName,  reg ? SW_SHOW : SW_HIDE);
     ShowWindow(hName,     reg ? SW_SHOW : SW_HIDE);
+    ShowWindow(hLblEmail, reg ? SW_SHOW : SW_HIDE);
+    ShowWindow(hEmail,    reg ? SW_SHOW : SW_HIDE);
     ShowWindow(hLblPass2, reg ? SW_SHOW : SW_HIDE);
     ShowWindow(hPass2,    reg ? SW_SHOW : SW_HIDE);
+
+    SetWindowText(hLblUser, reg ? "Username:" : "Username / Email:");
+
+    int lw = 128, ex = 156, ew = 250;
+    if (reg) {
+        SetWindowPos(hLblPass, NULL, 20, 223, lw, 20, SWP_NOZORDER);
+        SetWindowPos(hPass,    NULL, ex, 220, ew, 24, SWP_NOZORDER);
+        SetWindowPos(hErr,     NULL, 20, 292, 386, 22, SWP_NOZORDER);
+        SetWindowPos(hMailBtn, NULL, 20, 326, 98, 34, SWP_NOZORDER);
+        SetWindowPos(hSubmit,  NULL, 180, 326, 136, 34, SWP_NOZORDER);
+        SetWindowPos(hExit,    NULL, 326, 326, 80, 34, SWP_NOZORDER);
+    } else {
+        SetWindowPos(hLblPass, NULL, 20, 151, lw, 20, SWP_NOZORDER);
+        SetWindowPos(hPass,    NULL, ex, 148, ew, 24, SWP_NOZORDER);
+        SetWindowPos(hErr,     NULL, 20, 188, 386, 22, SWP_NOZORDER);
+        SetWindowPos(hMailBtn, NULL, 20, 222, 98, 34, SWP_NOZORDER);
+        SetWindowPos(hSubmit,  NULL, 180, 222, 136, 34, SWP_NOZORDER);
+        SetWindowPos(hExit,    NULL, 326, 222, 80, 34, SWP_NOZORDER);
+    }
 
     SetWindowText(hSubmit, reg ? "Create Account" : "Sign In");
     SetWindowText(hwnd, reg ? "SmartSpend - Register Account"
@@ -258,8 +574,9 @@ static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
 static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
                                     WPARAM wParam, LPARAM lParam) {
     static HWND hBtnLoginTab, hBtnRegTab;
-    static HWND hUser, hLblName, hName, hPass, hLblPass2, hPass2;
-    static HWND hErr, hSubmit, hExit;
+    static HWND hLblUser, hUser, hLblName, hName, hLblEmail, hEmail;
+    static HWND hLblPass, hPass, hLblPass2, hPass2;
+    static HWND hErr, hMailBtn, hSubmit, hExit;
     (void)lParam;
 
     switch (msg) {
@@ -267,79 +584,88 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
         HINSTANCE hInst = GetModuleHandle(NULL);
 
         HWND hTitle = CreateWindowEx(0, "STATIC", "SmartSpend Account Access",
-            WS_CHILD | WS_VISIBLE, 20, 14, 340, 26, hwnd, NULL, hInst, NULL);
+            WS_CHILD | WS_VISIBLE, 20, 14, 386, 26, hwnd, NULL, hInst, NULL);
         SendMessage(hTitle, WM_SETFONT, (WPARAM)g_app.hFontTitle, TRUE);
 
         HWND hSub = CreateWindowEx(0, "STATIC",
-            "Sign in or register a new profile to manage your expenses.",
-            WS_CHILD | WS_VISIBLE, 20, 40, 360, 18, hwnd, NULL, hInst, NULL);
+            "Sign in or register with email verification to continue.",
+            WS_CHILD | WS_VISIBLE, 20, 40, 386, 18, hwnd, NULL, hInst, NULL);
         SendMessage(hSub, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
 
         hBtnLoginTab = CreateWindowEx(0, "BUTTON", "[ Login ]",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            20, 68, 170, 30, hwnd, (HMENU)AUTH_TAB_LOGIN, hInst, NULL);
+            20, 66, 188, 30, hwnd, (HMENU)AUTH_TAB_LOGIN, hInst, NULL);
         hBtnRegTab = CreateWindowEx(0, "BUTTON", "Register",
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-            200, 68, 170, 30, hwnd, (HMENU)AUTH_TAB_REG, hInst, NULL);
+            218, 66, 188, 30, hwnd, (HMENU)AUTH_TAB_REG, hInst, NULL);
         SendMessage(hBtnLoginTab, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
         SendMessage(hBtnRegTab,   WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
-        int y = 114, lw = 120, ex = 148, ew = 222;
+        int lw = 128, ex = 156, ew = 250;
 
-        HWND hLU = CreateWindowEx(0, "STATIC", "Username:",
-            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hLblUser = CreateWindowEx(0, "STATIC", "Username:",
+            WS_CHILD | WS_VISIBLE, 20, 115, lw, 20, hwnd, (HMENU)AUTH_LBL_USER, hInst, NULL);
         hUser = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-            ex, y, ew, 24, hwnd, (HMENU)AUTH_USER, hInst, NULL);
-        SendMessage(hLU, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        SendMessage(hUser, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        y += 36;
+            ex, 112, ew, 24, hwnd, (HMENU)AUTH_USER, hInst, NULL);
+        SendMessage(hLblUser, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hUser,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
         hLblName = CreateWindowEx(0, "STATIC", "Display Name:",
-            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, (HMENU)AUTH_LBL_NAME, hInst, NULL);
+            WS_CHILD | WS_VISIBLE, 20, 151, lw, 20, hwnd, (HMENU)AUTH_LBL_NAME, hInst, NULL);
         hName = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-            ex, y, ew, 24, hwnd, (HMENU)AUTH_NAME, hInst, NULL);
+            ex, 148, ew, 24, hwnd, (HMENU)AUTH_NAME, hInst, NULL);
         SendMessage(hLblName, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        SendMessage(hName, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        y += 36;
+        SendMessage(hName,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
-        HWND hLP = CreateWindowEx(0, "STATIC", "Password:",
-            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hLblEmail = CreateWindowEx(0, "STATIC", "Email Address:",
+            WS_CHILD | WS_VISIBLE, 20, 187, lw, 20, hwnd, (HMENU)AUTH_LBL_EMAIL, hInst, NULL);
+        hEmail = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            ex, 184, ew, 24, hwnd, (HMENU)AUTH_EMAIL, hInst, NULL);
+        SendMessage(hLblEmail, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hEmail,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        hLblPass = CreateWindowEx(0, "STATIC", "Password:",
+            WS_CHILD | WS_VISIBLE, 20, 223, lw, 20, hwnd, (HMENU)AUTH_LBL_PASS, hInst, NULL);
         hPass = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
-            ex, y, ew, 24, hwnd, (HMENU)AUTH_PASS, hInst, NULL);
-        SendMessage(hLP, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        SendMessage(hPass, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        y += 36;
+            ex, 220, ew, 24, hwnd, (HMENU)AUTH_PASS, hInst, NULL);
+        SendMessage(hLblPass, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hPass,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
         hLblPass2 = CreateWindowEx(0, "STATIC", "Confirm Password:",
-            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, (HMENU)AUTH_LBL_PASS2, hInst, NULL);
+            WS_CHILD | WS_VISIBLE, 20, 259, lw, 20, hwnd, (HMENU)AUTH_LBL_PASS2, hInst, NULL);
         hPass2 = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
-            ex, y, ew, 24, hwnd, (HMENU)AUTH_PASS2, hInst, NULL);
+            ex, 256, ew, 24, hwnd, (HMENU)AUTH_PASS2, hInst, NULL);
         SendMessage(hLblPass2, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        SendMessage(hPass2, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
-        y += 34;
+        SendMessage(hPass2,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
         hErr = CreateWindowEx(0, "STATIC", "",
-            WS_CHILD | WS_VISIBLE, 20, y, 350, 22, hwnd, (HMENU)AUTH_ERR, hInst, NULL);
+            WS_CHILD | WS_VISIBLE, 20, 292, 386, 22, hwnd, (HMENU)AUTH_ERR, hInst, NULL);
         SendMessage(hErr, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
-        y += 28;
 
+        hMailBtn = CreateWindowEx(0, "BUTTON", "Mail Setup",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            20, 326, 98, 34, hwnd, (HMENU)AUTH_SMTP_BTN, hInst, NULL);
         hSubmit = CreateWindowEx(0, "BUTTON", "Sign In",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
-            148, y, 134, 34, hwnd, (HMENU)AUTH_SUBMIT, hInst, NULL);
+            180, 326, 136, 34, hwnd, (HMENU)AUTH_SUBMIT, hInst, NULL);
         hExit = CreateWindowEx(0, "BUTTON", "Exit",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
-            290, y, 80, 34, hwnd, (HMENU)AUTH_EXIT, hInst, NULL);
-        SendMessage(hSubmit, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
-        SendMessage(hExit,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+            326, 326, 80, 34, hwnd, (HMENU)AUTH_EXIT, hInst, NULL);
+        SendMessage(hMailBtn, WM_SETFONT, (WPARAM)g_app.hFontSmall,   TRUE);
+        SendMessage(hSubmit,  WM_SETFONT, (WPARAM)g_app.hFontBold,    TRUE);
+        SendMessage(hExit,    WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
         /* Default to Register tab if no accounts exist yet */
         g_authData.isRegisterMode = (countUsers() == 0) ? 1 : 0;
         updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
-                         hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+                         hLblUser, hLblName, hName, hLblEmail, hEmail,
+                         hLblPass, hPass, hLblPass2, hPass2,
+                         hMailBtn, hSubmit, hExit, hErr);
         SetFocus(hUser);
         return 0;
     }
@@ -360,42 +686,80 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
         case AUTH_TAB_LOGIN:
             g_authData.isRegisterMode = 0;
             updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
-                             hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+                             hLblUser, hLblName, hName, hLblEmail, hEmail,
+                             hLblPass, hPass, hLblPass2, hPass2,
+                             hMailBtn, hSubmit, hExit, hErr);
             SetFocus(hUser);
             return 0;
 
         case AUTH_TAB_REG:
             g_authData.isRegisterMode = 1;
             updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
-                             hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+                             hLblUser, hLblName, hName, hLblEmail, hEmail,
+                             hLblPass, hPass, hLblPass2, hPass2,
+                             hMailBtn, hSubmit, hExit, hErr);
             SetFocus(hUser);
             return 0;
 
-        case AUTH_SUBMIT: {
-            char username[MAX_USERNAME_LEN], name[MAX_NAME_LEN];
-            char pass[64], pass2[64], err[128];
+        case AUTH_SMTP_BTN:
+            showModal(hwnd, SmtpConfigWndProc, "SMTP Mail Setup", 430, 250);
+            return 0;
 
-            GetWindowText(hUser, username, sizeof(username));
-            GetWindowText(hName, name, sizeof(name));
-            GetWindowText(hPass, pass, sizeof(pass));
-            GetWindowText(hPass2, pass2, sizeof(pass2));
+        case AUTH_SUBMIT: {
+            char username[MAX_EMAIL_LEN], name[MAX_NAME_LEN];
+            char email[MAX_EMAIL_LEN], pass[64], pass2[64], err[128];
+
+            GetWindowText(hUser,  username, sizeof(username));
+            GetWindowText(hName,  name,     sizeof(name));
+            GetWindowText(hEmail, email,    sizeof(email));
+            GetWindowText(hPass,  pass,     sizeof(pass));
+            GetWindowText(hPass2, pass2,    sizeof(pass2));
 
             if (g_authData.isRegisterMode) {
                 if (strcmp(pass, pass2) != 0) {
                     SetWindowText(hErr, "Passwords do not match.");
                     return 0;
                 }
-                if (registerUser(username, name, pass, err, sizeof(err))) {
-                    loginUser(username, pass, &g_authData.user, err, sizeof(err));
-                    g_authData.authenticated = 1;
-                    DestroyWindow(hwnd);
+                int sentSmtp = 0;
+                if (registerUser(username, name, email, pass,
+                                 &sentSmtp, err, sizeof(err))) {
+                    memset(&g_verifyData, 0, sizeof(g_verifyData));
+                    strncpy(g_verifyData.username, username, MAX_USERNAME_LEN - 1);
+                    strncpy(g_verifyData.email,    email,    MAX_EMAIL_LEN - 1);
+                    g_verifyData.sentViaSmtp = sentSmtp;
+
+                    showModal(hwnd, VerifyEmailWndProc,
+                              "SmartSpend - Email Verification", 440, 248);
+                    if (g_verifyData.verified) {
+                        g_authData.user          = g_verifyData.user;
+                        g_authData.authenticated = 1;
+                        DestroyWindow(hwnd);
+                    } else {
+                        SetWindowText(hErr, "Account pending verification. Sign in to verify.");
+                    }
                 } else {
                     SetWindowText(hErr, err);
                 }
             } else {
-                if (loginUser(username, pass, &g_authData.user, err, sizeof(err))) {
+                int st = loginUser(username, pass, &g_authData.user, err, sizeof(err));
+                if (st == 1) {
                     g_authData.authenticated = 1;
                     DestroyWindow(hwnd);
+                } else if (st == -1) {
+                    memset(&g_verifyData, 0, sizeof(g_verifyData));
+                    strncpy(g_verifyData.username, g_authData.user.username, MAX_USERNAME_LEN - 1);
+                    strncpy(g_verifyData.email,    g_authData.user.email,    MAX_EMAIL_LEN - 1);
+                    g_verifyData.sentViaSmtp = 0;
+
+                    showModal(hwnd, VerifyEmailWndProc,
+                              "SmartSpend - Email Verification", 440, 248);
+                    if (g_verifyData.verified) {
+                        g_authData.user          = g_verifyData.user;
+                        g_authData.authenticated = 1;
+                        DestroyWindow(hwnd);
+                    } else {
+                        SetWindowText(hErr, err);
+                    }
                 } else {
                     SetWindowText(hErr, err);
                 }
@@ -1725,7 +2089,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             ShowWindow(hwnd, SW_HIDE);
 
             memset(&g_authData, 0, sizeof(g_authData));
-            showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 395, 344);
+            showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 426, 384);
             if (g_authData.authenticated) {
                 loadUserWorkspace(&g_authData.user);
                 g_app.currentPage = PAGE_DASHBOARD;
@@ -1865,7 +2229,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     /* Authenticate User before launching Main Window */
     memset(&g_authData, 0, sizeof(g_authData));
-    showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 395, 344);
+    showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 426, 384);
     if (!g_authData.authenticated) {
         cleanupFonts();
         return 0;

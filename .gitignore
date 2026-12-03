@@ -10,6 +10,8 @@ test_runner.exe
 # Local data & export files
 data/*.dat
 data/*.csv
+data/*.txt
+data/*.cfg
 exports/
 tests_output/
 
