@@ -11,23 +11,27 @@
 /* ── Page identifiers ─────────────────────────────────── */
 #define PAGE_DASHBOARD    0
 #define PAGE_TRANSACTIONS 1
-#define PAGE_BUDGET       2
-#define PAGE_INSIGHTS     3
-#define PAGE_FORECAST     4   /* Forecast & What-If Savings Simulator */
-#define PAGE_EXPORT       5
-#define PAGE_COUNT        6
+#define PAGE_HISTORY      2
+#define PAGE_BUDGET       3
+#define PAGE_INSIGHTS     4
+#define PAGE_FORECAST     5   /* Forecast & What-If Savings Simulator */
+#define PAGE_EXPORT       6
+#define PAGE_COUNT        7
 
 /* Legacy alias */
 #define PAGE_WHATIF       PAGE_FORECAST
 
 /* ── Control IDs ──────────────────────────────────────── */
-#define IDC_NAV_FIRST         100   /* 100-105 reserved for nav buttons */
+#define IDC_NAV_FIRST         100   /* 100-106 reserved for nav buttons */
 #define IDC_BTN_ADD           201
 #define IDC_BTN_DELETE        202
 #define IDC_BTN_SETBUDGET     203
 #define IDC_BTN_SIMULATE      204
 #define IDC_BTN_EXPORTCSV     205
 #define IDC_BTN_EXPORTRPT     206
+#define IDC_BTN_EDIT          207
+#define IDC_BTN_VIEW_HIST     208
+#define IDC_BTN_LOGOUT        209
 
 /* Forecast / Simulator interactive controls */
 #define IDC_COMBO_FC_CAT      210
@@ -38,7 +42,13 @@
 #define IDC_BTN_FC_30         215
 #define IDC_BTN_FC_50         216
 
+/* History page filter controls */
+#define IDC_EDIT_HIST_FILTER  220
+#define IDC_BTN_HIST_FILTER   221
+#define IDC_BTN_HIST_ALL      222
+
 #define IDC_LIST_TRANS        301
+#define IDC_LIST_HISTORY      302
 
 /* ── Colours ──────────────────────────────────────────── */
 #define CLR_BG          RGB(248, 250, 252)
@@ -62,32 +72,45 @@
 #define CLR_CHART2      RGB(167, 139, 250)
 
 /* ── Layout ───────────────────────────────────────────── */
-#define SIDEBAR_W  185
+#define SIDEBAR_W  190
 #define HEADER_H    60
 #define STATUS_H    26
-#define NAV_BTN_H   46
+#define NAV_BTN_H   42
 #define CARD_R       8
 
 /* ── Global app state ─────────────────────────────────── */
 typedef struct {
+    User            currentUser;
+    int             isLoggedIn;
     TransactionList txns;
     BudgetList      budgets;
+    HistoryList     history;
     char            categories[MAX_CATEGORIES][MAX_CAT_LEN];
     int             catCount;
     int             currentPage;
     HWND            hMain;
     HWND            hContent;
     HWND            hList;
+    HWND            hHistList;
     HWND            hStatus;
     HWND            hNavBtns[PAGE_COUNT];
+    HWND            hBtnLogout;
 
     /* Action buttons inside hContent */
     HWND            hBtnAdd;
+    HWND            hBtnEdit;
+    HWND            hBtnViewHist;
     HWND            hBtnDel;
     HWND            hBtnSetBudget;
     HWND            hBtnSimulate;
     HWND            hBtnExportCSV;
     HWND            hBtnExportRpt;
+
+    /* History filter controls inside hContent */
+    HWND            hHistFilterEdit;
+    HWND            hHistFilterBtn;
+    HWND            hHistAllBtn;
+    int             histFilterTxId;
 
     /* Interactive Forecast & Simulator controls inside hContent */
     HWND            hFcCatCombo;
@@ -127,6 +150,7 @@ void  drawCard(HDC hdc, int x, int y, int w, int h,
                COLORREF accent);
 void  setStatus(const char *msg);
 void  refreshList(void);
+void  refreshHistoryList(void);
 void  updatePageLayout(void);
 void  runForecastCalculation(void);
 

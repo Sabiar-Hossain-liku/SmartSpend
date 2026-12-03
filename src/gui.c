@@ -102,7 +102,8 @@ void refreshList(void) {
 
     for (int i = 0; i < g_app.txns.count; i++) {
         const Transaction *t = &g_app.txns.items[i];
-        char dateBuf[16], amtBuf[32];
+        char idBuf[16], dateBuf[16], amtBuf[32];
+        snprintf(idBuf, sizeof(idBuf), "#%d", t->id);
         formatDate(t->date, dateBuf, sizeof(dateBuf));
         snprintf(amtBuf, sizeof(amtBuf), "Tk %.2f", t->amount);
 
@@ -110,13 +111,47 @@ void refreshList(void) {
         lvi.mask     = LVIF_TEXT | LVIF_PARAM;
         lvi.iItem    = i;
         lvi.lParam   = (LPARAM)t->id;
-        lvi.pszText  = dateBuf;
+        lvi.pszText  = idBuf;
         int row = ListView_InsertItem(hList, &lvi);
 
-        ListView_SetItemText(hList, row, 1, (LPSTR)t->description);
-        ListView_SetItemText(hList, row, 2, (LPSTR)t->category);
-        ListView_SetItemText(hList, row, 3, amtBuf);
-        ListView_SetItemText(hList, row, 4, (LPSTR)(t->isRecurring ? "Yes (Auto)" : "No"));
+        ListView_SetItemText(hList, row, 1, dateBuf);
+        ListView_SetItemText(hList, row, 2, (LPSTR)t->description);
+        ListView_SetItemText(hList, row, 3, (LPSTR)t->category);
+        ListView_SetItemText(hList, row, 4, amtBuf);
+        ListView_SetItemText(hList, row, 5, (LPSTR)(t->isRecurring ? "Yes (Auto)" : "No"));
+    }
+}
+
+void refreshHistoryList(void) {
+    HWND hHist = g_app.hHistList;
+    if (!hHist) return;
+    ListView_DeleteAllItems(hHist);
+
+    int rowIdx = 0;
+    for (int i = g_app.history.count - 1; i >= 0; i--) {
+        const HistoryEntry *e = &g_app.history.items[i];
+        if (g_app.histFilterTxId > 0 && e->txId != g_app.histFilterTxId)
+            continue;
+
+        char idBuf[16], dtBuf[24], amtBuf[32];
+        snprintf(idBuf, sizeof(idBuf), "#%d", e->txId);
+        formatDateTime(e->timestamp, dtBuf, sizeof(dtBuf));
+        snprintf(amtBuf, sizeof(amtBuf), "Tk %.2f", e->amount);
+
+        LVITEM lvi   = {0};
+        lvi.mask     = LVIF_TEXT | LVIF_PARAM;
+        lvi.iItem    = rowIdx;
+        lvi.lParam   = (LPARAM)e->txId;
+        lvi.pszText  = idBuf;
+        int row = ListView_InsertItem(hHist, &lvi);
+
+        ListView_SetItemText(hHist, row, 1, dtBuf);
+        ListView_SetItemText(hHist, row, 2, (LPSTR)e->action);
+        ListView_SetItemText(hHist, row, 3, (LPSTR)e->description);
+        ListView_SetItemText(hHist, row, 4, (LPSTR)e->category);
+        ListView_SetItemText(hHist, row, 5, amtBuf);
+        ListView_SetItemText(hHist, row, 6, (LPSTR)e->details);
+        rowIdx++;
     }
 }
 
@@ -151,13 +186,24 @@ void runForecastCalculation(void) {
 void updatePageLayout(void) {
     int pg = g_app.currentPage;
 
-    /* Show/hide the ListView */
-    ShowWindow(g_app.hList, (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+    /* Show/hide ListViews */
+    ShowWindow(g_app.hList,     (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hHistList, (pg == PAGE_HISTORY)      ? SW_SHOW : SW_HIDE);
 
-    /* Show/hide per-page buttons */
-    ShowWindow(g_app.hBtnAdd,       (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app.hBtnDel,       (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
-    ShowWindow(g_app.hBtnSetBudget, (pg == PAGE_BUDGET)       ? SW_SHOW : SW_HIDE);
+    /* Transactions page buttons */
+    ShowWindow(g_app.hBtnAdd,      (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hBtnEdit,     (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hBtnViewHist, (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hBtnDel,      (pg == PAGE_TRANSACTIONS) ? SW_SHOW : SW_HIDE);
+
+    /* History filter controls */
+    int isHist = (pg == PAGE_HISTORY);
+    ShowWindow(g_app.hHistFilterEdit, isHist ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hHistFilterBtn,  isHist ? SW_SHOW : SW_HIDE);
+    ShowWindow(g_app.hHistAllBtn,     isHist ? SW_SHOW : SW_HIDE);
+
+    /* Budget page button */
+    ShowWindow(g_app.hBtnSetBudget, (pg == PAGE_BUDGET) ? SW_SHOW : SW_HIDE);
 
     /* Forecast & Simulator controls */
     int isForecast = (pg == PAGE_FORECAST);

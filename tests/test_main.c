@@ -5,11 +5,13 @@
 #include <time.h>
 
 #include "../src/common.h"
+#include "../src/auth.h"
 #include "../src/transaction.h"
 #include "../src/category.h"
 #include "../src/insights.h"
 #include "../src/budget.h"
 #include "../src/storage.h"
+#include "../src/history.h"
 #include "../src/export.h"
 
 static int g_tests_run = 0;
@@ -25,10 +27,15 @@ static int g_tests_passed = 0;
 
 void test_common_date_utils(void) {
     char buf[32];
+    char dtBuf[32];
     time_t now = time(NULL);
     formatDate(now, buf, sizeof(buf));
     assert(strlen(buf) == 10);
     assert(buf[2] == '/' && buf[5] == '/');
+
+    formatDateTime(now, dtBuf, sizeof(dtBuf));
+    assert(strlen(dtBuf) == 19);
+    assert(dtBuf[10] == ' ' && dtBuf[13] == ':' && dtBuf[16] == ':');
 
     struct tm tm_sample = {0};
     tm_sample.tm_year = 126; /* 2026 */
@@ -65,6 +72,11 @@ void test_transaction_crud(void) {
     Transaction *found = findTransaction(&list, id1);
     assert(found != NULL);
     assert(strcmp(found->description, "Coffee") == 0);
+
+    /* Test updateTransaction */
+    assert(updateTransaction(&list, id1, "Iced Coffee", "Food", 180.0, now, 0) == 1);
+    assert(strcmp(found->description, "Iced Coffee") == 0);
+    assert(found->amount == 180.0);
 
     addTransaction(&list, "Metro", "Transport", 80.0, now, 1);
     assert(list.count == 2);
@@ -176,6 +188,85 @@ void test_export_operations(void) {
     freeList(&txns);
 }
 
+void test_auth_registration_and_login(void) {
+    system("if not exist tests_output mkdir tests_output 2>nul");
+    remove("tests_output/test_users.dat");
+    setUsersFile("tests_output/test_users.dat");
+
+    char err[128];
+    User loggedIn;
+
+    assert(isValidUsername("liku_01") == 1);
+    assert(isValidUsername("ab") == 0);
+    assert(isValidUsername("bad user!") == 0);
+
+    /* Short password rejected */
+    assert(registerUser("liku", "Sabiar Liku", "123", err, sizeof(err)) == 0);
+
+    /* Valid registration */
+    assert(registerUser("liku", "Sabiar Liku", "secret123", err, sizeof(err)) == 1);
+    assert(userExists("liku") == 1);
+    assert(countUsers() == 1);
+
+    /* Duplicate registration rejected */
+    assert(registerUser("liku", "Another", "pass999", err, sizeof(err)) == 0);
+
+    /* Wrong password fails, right password succeeds */
+    assert(loginUser("liku", "wrongpass", &loggedIn, err, sizeof(err)) == 0);
+    assert(loginUser("liku", "secret123", &loggedIn, err, sizeof(err)) == 1);
+    assert(strcmp(loggedIn.username, "liku") == 0);
+    assert(strcmp(loggedIn.displayName, "Sabiar Liku") == 0);
+
+    setUsersFile(NULL);
+}
+
+void test_entry_history_and_persistence(void) {
+    TransactionList txns;
+    HistoryList hist;
+    initList(&txns);
+    initHistory(&hist);
+
+    time_t now = time(NULL);
+    addTransaction(&txns, "Lunch", "Food", 250.0, now, 0);
+    Transaction *t = &txns.items[0];
+    int id = t->id;
+
+    assert(recordHistory(&hist, id, "CREATED", t, "Created entry") == 1);
+
+    Transaction before = *t;
+    updateTransaction(&txns, id, "Team Lunch", "Entertainment", 450.0, now, 0);
+    assert(recordEditHistory(&hist, &before, t) == 1);
+
+    HistoryEntry out[10];
+    int n = getEntryHistory(&hist, id, out, 10);
+    assert(n == 2);
+    assert(strcmp(out[0].action, "CREATED") == 0);
+    assert(strcmp(out[1].action, "EDITED") == 0);
+    assert(strstr(out[1].details, "250.00 -> Tk 450.00") != NULL);
+
+    /* Test backfill for an entry with no history */
+    addTransaction(&txns, "Bus Ticket", "Transport", 60.0, now, 0);
+    int id2 = txns.items[1].id;
+    backfillHistory(&hist, &txns);
+    assert(getEntryHistory(&hist, id2, out, 10) == 1);
+
+    /* Test save & reload per-user history */
+    setStorageUser("testuser_hist");
+    assert(saveHistory(&hist) == 1);
+
+    HistoryList reloaded;
+    initHistory(&reloaded);
+    assert(loadHistory(&reloaded) == 1);
+    assert(reloaded.count == hist.count);
+    assert(getEntryHistory(&reloaded, id, out, 10) == 2);
+
+    setStorageUser(NULL);
+    remove("data/u_testuser_hist_history.dat");
+    freeList(&txns);
+    freeHistory(&hist);
+    freeHistory(&reloaded);
+}
+
 int main(void) {
     printf("=== SmartSpend Unit Tests ===\n");
     RUN_TEST(test_common_date_utils);
@@ -184,6 +275,8 @@ int main(void) {
     RUN_TEST(test_insights_and_whatif);
     RUN_TEST(test_budget_operations);
     RUN_TEST(test_export_operations);
+    RUN_TEST(test_auth_registration_and_login);
+    RUN_TEST(test_entry_history_and_persistence);
 
     printf("=============================\n");
     printf("Summary: %d / %d tests passed successfully.\n", g_tests_passed, g_tests_run);
