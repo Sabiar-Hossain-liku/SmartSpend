@@ -377,17 +377,83 @@ static LRESULT CALLBACK SmtpConfigWndProc(HWND hwnd, UINT msg,
     return DefWindowProc(hwnd, msg, wParam, lParam);
 }
 
-/* ── Verify Email Dialog ──────────────────────────────── */
-static void openOutboxViewer(void) {
-    char cmd[320];
-    snprintf(cmd, sizeof(cmd), "notepad.exe \"%s\"", getOutboxFile());
-    STARTUPINFO si = {0};
-    PROCESS_INFORMATION pi = {0};
-    si.cb = sizeof(si);
-    if (CreateProcess(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
+/* ── Built-in Verification Mail Outbox Viewer ──────────── */
+static LRESULT CALLBACK OutboxWndProc(HWND hwnd, UINT msg,
+                                      WPARAM wParam, LPARAM lParam) {
+    static HWND hEdit;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hInst = GetModuleHandle(NULL);
+
+        HWND hHdr = CreateWindowEx(0, "STATIC",
+            "Verification emails saved locally (configure 'Mail Setup' to send via Gmail/SMTP):",
+            WS_CHILD | WS_VISIBLE, 16, 12, 488, 20, hwnd, NULL, hInst, NULL);
+        SendMessage(hHdr, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+        hEdit = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
+            16, 38, 488, 246, hwnd, NULL, hInst, NULL);
+        SendMessage(hEdit, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        /* Load mail_outbox.txt and convert LF -> CRLF for Win32 EDIT */
+        FILE *f = fopen(getOutboxFile(), "r");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long sz = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (sz > 0 && sz < 262144) {
+                char *raw  = malloc((size_t)sz + 1);
+                char *crlf = malloc((size_t)sz * 2 + 1);
+                if (raw && crlf) {
+                    size_t n = fread(raw, 1, (size_t)sz, f);
+                    raw[n] = '\0';
+                    size_t j = 0;
+                    for (size_t i = 0; i < n; i++) {
+                        if (raw[i] == '\n' && (i == 0 || raw[i - 1] != '\r'))
+                            crlf[j++] = '\r';
+                        crlf[j++] = raw[i];
+                    }
+                    crlf[j] = '\0';
+                    SetWindowText(hEdit, crlf);
+                    /* Scroll to bottom so newest verification mail is visible */
+                    SendMessage(hEdit, EM_SETSEL, (WPARAM)j, (LPARAM)j);
+                    SendMessage(hEdit, EM_SCROLLCARET, 0, 0);
+                }
+                free(raw);
+                free(crlf);
+            } else {
+                SetWindowText(hEdit, "No verification emails in outbox yet.");
+            }
+            fclose(f);
+        } else {
+            SetWindowText(hEdit, "No verification emails in outbox yet.");
+        }
+
+        HWND hClose = CreateWindowEx(0, "BUTTON", "Close",
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            414, 294, 90, 32, hwnd, (HMENU)DLG_CANCEL, hInst, NULL);
+        SendMessage(hClose, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+        return 0;
     }
+
+    case WM_COMMAND:
+        if (LOWORD(wParam) == DLG_CANCEL || LOWORD(wParam) == DLG_OK) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+static void openOutboxViewer(HWND parent) {
+    showModal(parent, OutboxWndProc, "SmartSpend - Verification Mail Outbox", 520, 338);
 }
 
 static LRESULT CALLBACK VerifyEmailWndProc(HWND hwnd, UINT msg,
@@ -511,7 +577,7 @@ static LRESULT CALLBACK VerifyEmailWndProc(HWND hwnd, UINT msg,
             return 0;
         }
         case VERIFY_OUTBOX:
-            openOutboxViewer();
+            openOutboxViewer(hwnd);
             return 0;
         case VERIFY_BACK:
             g_verifyData.verified = 0;
@@ -2128,6 +2194,20 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
+
+    /* Ensure working directory matches executable folder when launched via Explorer */
+    if (GetFileAttributes("src") == INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributes("data") == INVALID_FILE_ATTRIBUTES) {
+        char exeDir[MAX_PATH];
+        DWORD len = GetModuleFileName(NULL, exeDir, MAX_PATH);
+        if (len > 0 && len < MAX_PATH) {
+            char *slash = strrchr(exeDir, '\\');
+            if (slash) {
+                *slash = '\0';
+                SetCurrentDirectory(exeDir);
+            }
+        }
+    }
 
     /* Sample Data Commandline Mode */
     if (strstr(lpCmd, "--sample") != NULL) {

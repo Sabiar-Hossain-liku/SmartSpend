@@ -374,9 +374,10 @@ static void setEnvSafe(const char *name, const char *val) {
     _putenv(buf);
 }
 
-static int sendViaSmtp(const User *u) {
+static int sendViaSmtp(const User *u, char *errNote, int errNoteLen) {
     char host[128], sender[MAX_EMAIL_LEN], pass[128];
     int port = 587;
+    if (errNote && errNoteLen > 0) errNote[0] = '\0';
     if (!loadSmtpConfig(host, sizeof(host), &port,
                         sender, sizeof(sender), pass, sizeof(pass))) {
         return 0;
@@ -396,16 +397,31 @@ static int sendViaSmtp(const User *u) {
     setEnvSafe("SS_MAIL_TO",   u->email);
     setEnvSafe("SS_MAIL_BODY", body);
 
+    const char *errTmp = "data\\smtp_err.tmp";
     const char *psCmd =
         "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
+        "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
         "$sec = ConvertTo-SecureString $env:SS_SMTP_PASS -AsPlainText -Force; "
         "$cred = New-Object System.Management.Automation.PSCredential($env:SS_SMTP_USER, $sec); "
         "$mail = New-Object System.Net.Mail.MailMessage($env:SS_SMTP_USER, $env:SS_MAIL_TO, 'SmartSpend - Verify Your Email', $env:SS_MAIL_BODY); "
         "$smtp = New-Object System.Net.Mail.SmtpClient($env:SS_SMTP_HOST, [int]$env:SS_SMTP_PORT); "
-        "$smtp.EnableSsl = $true; $smtp.Credentials = $cred; $smtp.Timeout = 10000; "
-        "$smtp.Send($mail)\" >nul 2>nul";
+        "$smtp.EnableSsl = $true; $smtp.Credentials = $cred; $smtp.Timeout = 12000; "
+        "$smtp.Send($mail)\" >nul 2>data\\smtp_err.tmp";
 
     int rc = system(psCmd);
+
+    if (rc != 0 && errNote && errNoteLen > 0) {
+        FILE *ef = fopen(errTmp, "r");
+        if (ef) {
+            size_t n = fread(errNote, 1, errNoteLen - 1, ef);
+            errNote[n] = '\0';
+            fclose(ef);
+            for (size_t i = 0; i < n; i++) {
+                if (errNote[i] == '\n' || errNote[i] == '\r') errNote[i] = ' ';
+            }
+        }
+    }
+    remove(errTmp);
 
     /* Clear sensitive env vars immediately */
     setEnvSafe("SS_SMTP_PASS", "");
@@ -418,7 +434,8 @@ static int sendVerificationMail(const User *u, int *outSentViaSmtp) {
     ensureUsersDir();
     if (outSentViaSmtp) *outSentViaSmtp = 0;
 
-    int smtpOk = sendViaSmtp(u);
+    char smtpErr[256] = {0};
+    int smtpOk = sendViaSmtp(u, smtpErr, sizeof(smtpErr));
     if (outSentViaSmtp) *outSentViaSmtp = smtpOk;
 
     FILE *f = fopen(g_outboxFile, "a");
@@ -432,8 +449,14 @@ static int sendVerificationMail(const User *u, int *outSentViaSmtp) {
     fprintf(f, "Date:    %s\n", dtBuf);
     fprintf(f, "To:      %s <%s>\n", u->displayName, u->email);
     fprintf(f, "Subject: SmartSpend - Verify Your Email\n");
-    fprintf(f, "Status:  %s\n",
-            smtpOk ? "Sent via SMTP" : "Saved to local outbox");
+    if (smtpOk) {
+        fprintf(f, "Status:  Sent via SMTP\n");
+    } else if (hasSmtpConfig()) {
+        fprintf(f, "Status:  SMTP failed (%s) - saved locally\n",
+                smtpErr[0] ? smtpErr : "connection/auth error");
+    } else {
+        fprintf(f, "Status:  Saved to local outbox (SMTP not configured)\n");
+    }
     fprintf(f, "----------------------------------------------------\n");
     fprintf(f, "Hello %s,\n\n", u->displayName);
     fprintf(f, "Your verification code for @%s is: %s\n",
