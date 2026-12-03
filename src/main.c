@@ -182,7 +182,7 @@ static void loadUserWorkspace(const User *user) {
     if (g_app.hMain) {
         char winTitle[160];
         snprintf(winTitle, sizeof(winTitle),
-                 "SmartSpend — Personal Finance Tracker (@%s)", user->username);
+                 "SmartSpend - Personal Finance Tracker (@%s)", user->username);
         SetWindowText(g_app.hMain, winTitle);
         InvalidateRect(g_app.hMain, NULL, TRUE);
     }
@@ -192,22 +192,30 @@ static void loadUserWorkspace(const User *user) {
 
 /* ── Modal dialog helper ──────────────────────────────── */
 static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h) {
+    DWORD style   = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
+    DWORD exStyle = WS_EX_DLGMODALFRAME | WS_EX_TOPMOST;
+
+    RECT wr = {0, 0, w, h};
+    AdjustWindowRectEx(&wr, style, FALSE, exStyle);
+    int winW = wr.right  - wr.left;
+    int winH = wr.bottom - wr.top;
+
     int cx, cy;
     if (parent && IsWindowVisible(parent)) {
         RECT pr;
         GetWindowRect(parent, &pr);
-        cx = pr.left + (pr.right  - pr.left - w) / 2;
-        cy = pr.top  + (pr.bottom - pr.top  - h) / 2;
+        cx = pr.left + (pr.right  - pr.left - winW) / 2;
+        cy = pr.top  + (pr.bottom - pr.top  - winH) / 2;
     } else {
-        cx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-        cy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+        cx = (GetSystemMetrics(SM_CXSCREEN) - winW) / 2;
+        cy = (GetSystemMetrics(SM_CYSCREEN) - winH) / 2;
     }
 
     HWND hDlg = CreateWindowEx(
-        WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+        exStyle,
         CLS_DIALOG, title,
-        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        cx, cy, w, h,
+        style,
+        cx, cy, winW, winH,
         parent, NULL, GetModuleHandle(NULL), NULL
     );
     SetWindowLongPtr(hDlg, GWLP_WNDPROC, (LONG_PTR)proc);
@@ -240,8 +248,8 @@ static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
     ShowWindow(hPass2,    reg ? SW_SHOW : SW_HIDE);
 
     SetWindowText(hSubmit, reg ? "Create Account" : "Sign In");
-    SetWindowText(hwnd, reg ? "SmartSpend — Register Account"
-                            : "SmartSpend — Sign In");
+    SetWindowText(hwnd, reg ? "SmartSpend - Register Account"
+                            : "SmartSpend - Sign In");
     SetWindowText(hBtnLoginTab, reg ? "Login" : "[ Login ]");
     SetWindowText(hBtnRegTab,   reg ? "[ Register ]" : "Register");
     SetWindowText(hErr, "");
@@ -727,13 +735,13 @@ static void openSelectedEntryHistory(HWND hwnd) {
     g_entryHistData.txId = txId;
     if (t) {
         snprintf(g_entryHistData.title, sizeof(g_entryHistData.title),
-                 "Entry #%d History — %s (%s, Tk %.2f)",
+                 "Entry #%d History - %s (%s, Tk %.2f)",
                  txId, t->description, t->category, t->amount);
     } else {
         snprintf(g_entryHistData.title, sizeof(g_entryHistData.title),
                  "Entry #%d History", txId);
     }
-    showModal(hwnd, EntryHistWndProc, "Transaction Entry History", 690, 395);
+    showModal(hwnd, EntryHistWndProc, "Transaction Entry History", 682, 372);
 }
 
 /* ── Content Window Procedure ─────────────────────────── */
@@ -1560,7 +1568,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         case IDC_BTN_ADD: {
             memset(&g_addData, 0, sizeof(g_addData));
             g_addData.editMode = 0;
-            showModal(hwnd, AddTransWndProc, "Add New Transaction", 410, 290);
+            showModal(hwnd, AddTransWndProc, "Add New Transaction", 385, 260);
             if (g_addData.confirmed) {
                 if (addTransaction(&g_app.txns,
                                    g_addData.description,
@@ -1613,7 +1621,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             strncpy(g_addData.description, t->description, MAX_DESC_LEN - 1);
             strncpy(g_addData.category,    t->category,    MAX_CAT_LEN - 1);
 
-            showModal(hwnd, AddTransWndProc, "Edit Transaction", 410, 290);
+            showModal(hwnd, AddTransWndProc, "Edit Transaction", 385, 260);
             if (g_addData.confirmed) {
                 updateTransaction(&g_app.txns, txId,
                                   g_addData.description,
@@ -1675,7 +1683,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
 
         case IDC_BTN_SETBUDGET: {
             g_budgetData.confirmed = 0;
-            showModal(hwnd, SetBudgetWndProc, "Set Category Budget Limit", 390, 200);
+            showModal(hwnd, SetBudgetWndProc, "Set Category Budget Limit", 365, 162);
             if (g_budgetData.confirmed) {
                 setBudget(&g_app.budgets, g_budgetData.category, g_budgetData.limit);
                 saveBudgets(&g_app.budgets);
@@ -1717,7 +1725,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             ShowWindow(hwnd, SW_HIDE);
 
             memset(&g_authData, 0, sizeof(g_authData));
-            showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+            showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 395, 344);
             if (g_authData.authenticated) {
                 loadUserWorkspace(&g_authData.user);
                 g_app.currentPage = PAGE_DASHBOARD;
@@ -1857,7 +1865,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     /* Authenticate User before launching Main Window */
     memset(&g_authData, 0, sizeof(g_authData));
-    showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+    showModal(NULL, AuthWndProc, "SmartSpend - Sign In", 395, 344);
     if (!g_authData.authenticated) {
         cleanupFonts();
         return 0;
@@ -1865,7 +1873,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     /* Create Main Application Window */
     HWND hMain = CreateWindowEx(
-        0, CLS_MAIN, "SmartSpend — Personal Finance Tracker",
+        0, CLS_MAIN, "SmartSpend - Personal Finance Tracker",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
         NULL, NULL, hInst, NULL
