@@ -2,9 +2,9 @@ CC = gcc
 CFLAGS = -Wall -Wextra -std=c11
 LIBS = -mwindows -lcomctl32 -lgdi32
 
-CORE_SRCS = src/common.c src/transaction.c src/category.c \
-            src/insights.c src/budget.c src/storage.c src/export.c \
-            src/cli.c
+CORE_SRCS = src/common.c src/auth.c src/transaction.c src/category.c \
+            src/insights.c src/budget.c src/storage.c src/history.c \
+            src/export.c src/cli.c
 
 GUI_SRCS = src/main.c src/gui.c src/chart.c $(CORE_SRCS)
 CLI_SRCS = src/cli_main.c $(CORE_SRCS)

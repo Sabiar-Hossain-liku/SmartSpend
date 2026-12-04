@@ -1,15 +1,17 @@
 /*
  * main.c — SmartSpend Win32 GUI Application
  *
- * Professional native desktop expense tracker in pure C.
- * Features:
+ * Native desktop expense tracker in pure C with:
+ *  - User Login & Registration with per-user isolated storage
  *  - Dashboard with real-time stats and 12-month GDI bar chart
- *  - Transactions registry with sorting and ListView
+ *  - Transactions registry with Add, Edit, Delete, and per-entry History
+ *  - Entry History tab & per-entry timeline modal
  *  - Budget Enforcer with color-coded threshold progress bars
  *  - Analytics & Insights breakdown
  *  - Predictive Forecasting & Interactive What-If Savings Simulator
  *  - Automated Recurring Bills engine
  *  - CSV and plaintext financial audit report export
+ *  - Interactive CLI mode (--cli)
  */
 
 #define WIN32_LEAN_AND_MEAN
@@ -23,12 +25,14 @@
 #include <time.h>
 
 #include "common.h"
+#include "auth.h"
 #include "gui.h"
 #include "storage.h"
 #include "transaction.h"
 #include "category.h"
 #include "insights.h"
 #include "budget.h"
+#include "history.h"
 #include "chart.h"
 #include "export.h"
 #include "cli.h"
@@ -42,6 +46,8 @@ static LRESULT CALLBACK MainWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK ContentWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK AddTransWndProc(HWND, UINT, WPARAM, LPARAM);
 static LRESULT CALLBACK SetBudgetWndProc(HWND, UINT, WPARAM, LPARAM);
+static LRESULT CALLBACK EntryHistWndProc(HWND, UINT, WPARAM, LPARAM);
+static LRESULT CALLBACK AuthWndProc(HWND, UINT, WPARAM, LPARAM);
 
 /* ── Dialog control IDs ───────────────────────────────── */
 #define DLG_DESC      1001
@@ -52,8 +58,24 @@ static LRESULT CALLBACK SetBudgetWndProc(HWND, UINT, WPARAM, LPARAM);
 #define DLG_OK        1006
 #define DLG_CANCEL    1007
 #define DLG_CATCOMBO  1008
+#define DLG_HIST_LV   1009
+
+/* Auth dialog control IDs */
+#define AUTH_TAB_LOGIN 1101
+#define AUTH_TAB_REG   1102
+#define AUTH_USER      1103
+#define AUTH_NAME      1104
+#define AUTH_PASS      1105
+#define AUTH_PASS2     1106
+#define AUTH_ERR       1107
+#define AUTH_SUBMIT    1108
+#define AUTH_EXIT      1109
+#define AUTH_LBL_NAME  1110
+#define AUTH_LBL_PASS2 1111
 
 typedef struct {
+    int    editMode;
+    int    txId;
     char   description[MAX_DESC_LEN];
     char   category[MAX_CAT_LEN];
     double amount;
@@ -68,8 +90,21 @@ typedef struct {
     int    confirmed;
 } SetBudgetData;
 
+typedef struct {
+    int  txId;
+    char title[192];
+} EntryHistData;
+
+typedef struct {
+    int  isRegisterMode;
+    int  authenticated;
+    User user;
+} AuthDialogData;
+
 static AddTransData   g_addData;
 static SetBudgetData  g_budgetData;
+static EntryHistData  g_entryHistData;
+static AuthDialogData g_authData;
 
 /* ── Sample data ──────────────────────────────────────── */
 static void addSampleData(TransactionList *list) {
@@ -90,12 +125,83 @@ static void addSampleData(TransactionList *list) {
     addTransaction(list, "Coffee & breakfast",  "Food",           320.0, now - oneDay * 7,  0);
 }
 
+/* ── Load / Unload active user's workspace ────────────── */
+static void loadUserWorkspace(const User *user) {
+    g_app.currentUser = *user;
+    g_app.isLoggedIn  = 1;
+    setStorageUser(user->username);
+
+    freeList(&g_app.txns);
+    freeHistory(&g_app.history);
+
+    initList(&g_app.txns);
+    initHistory(&g_app.history);
+    g_app.budgets.count    = 0;
+    g_app.histFilterTxId   = 0;
+
+    loadTransactions(&g_app.txns);
+    loadBudgets(&g_app.budgets);
+    loadHistory(&g_app.history);
+    backfillHistory(&g_app.history, &g_app.txns);
+
+    initCategories(g_app.categories, &g_app.catCount);
+    collectCategories(&g_app.txns, g_app.categories, &g_app.catCount);
+
+    int beforeRec = g_app.txns.count;
+    applyRecurring(&g_app.txns);
+    for (int i = beforeRec; i < g_app.txns.count; i++) {
+        char details[MAX_DETAIL_LEN];
+        snprintf(details, sizeof(details),
+                 "Auto-generated recurring expense (Tk %.2f)",
+                 g_app.txns.items[i].amount);
+        recordHistory(&g_app.history, g_app.txns.items[i].id, "RECURRING",
+                      &g_app.txns.items[i], details);
+    }
+
+    saveTransactions(&g_app.txns);
+    saveHistory(&g_app.history);
+
+    if (g_app.hFcCatCombo) {
+        SendMessage(g_app.hFcCatCombo, CB_RESETCONTENT, 0, 0);
+        for (int i = 0; i < g_app.catCount; i++)
+            SendMessage(g_app.hFcCatCombo, CB_ADDSTRING, 0, (LPARAM)g_app.categories[i]);
+        SendMessage(g_app.hFcCatCombo, CB_SETCURSEL, 0, 0);
+    }
+    if (g_app.hHistFilterEdit)
+        SetWindowText(g_app.hHistFilterEdit, "");
+
+    refreshList();
+    refreshHistoryList();
+    runForecastCalculation();
+
+    char status[128];
+    snprintf(status, sizeof(status), "Signed in as %s (@%s)",
+             user->displayName, user->username);
+    setStatus(status);
+
+    if (g_app.hMain) {
+        char winTitle[160];
+        snprintf(winTitle, sizeof(winTitle),
+                 "SmartSpend — Personal Finance Tracker (@%s)", user->username);
+        SetWindowText(g_app.hMain, winTitle);
+        InvalidateRect(g_app.hMain, NULL, TRUE);
+    }
+    if (g_app.hContent)
+        InvalidateRect(g_app.hContent, NULL, TRUE);
+}
+
 /* ── Modal dialog helper ──────────────────────────────── */
 static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h) {
-    RECT pr;
-    GetWindowRect(parent, &pr);
-    int cx = pr.left + (pr.right  - pr.left - w) / 2;
-    int cy = pr.top  + (pr.bottom - pr.top  - h) / 2;
+    int cx, cy;
+    if (parent && IsWindowVisible(parent)) {
+        RECT pr;
+        GetWindowRect(parent, &pr);
+        cx = pr.left + (pr.right  - pr.left - w) / 2;
+        cy = pr.top  + (pr.bottom - pr.top  - h) / 2;
+    } else {
+        cx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+        cy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    }
 
     HWND hDlg = CreateWindowEx(
         WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
@@ -107,7 +213,7 @@ static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h
     SetWindowLongPtr(hDlg, GWLP_WNDPROC, (LONG_PTR)proc);
     SendMessage(hDlg, WM_CREATE, 0, 0);
 
-    EnableWindow(parent, FALSE);
+    if (parent) EnableWindow(parent, FALSE);
 
     MSG msg;
     while (IsWindow(hDlg) && GetMessage(&msg, NULL, 0, 0)) {
@@ -116,11 +222,195 @@ static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h
             DispatchMessage(&msg);
         }
     }
-    EnableWindow(parent, TRUE);
-    SetForegroundWindow(parent);
+    if (parent) {
+        EnableWindow(parent, TRUE);
+        SetForegroundWindow(parent);
+    }
 }
 
-/* ── Add Transaction dialog ───────────────────────────── */
+/* ── Auth (Login & Registration) Dialog ───────────────── */
+static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
+                             HWND hLblName, HWND hName,
+                             HWND hLblPass2, HWND hPass2,
+                             HWND hSubmit, HWND hErr) {
+    int reg = g_authData.isRegisterMode;
+    ShowWindow(hLblName,  reg ? SW_SHOW : SW_HIDE);
+    ShowWindow(hName,     reg ? SW_SHOW : SW_HIDE);
+    ShowWindow(hLblPass2, reg ? SW_SHOW : SW_HIDE);
+    ShowWindow(hPass2,    reg ? SW_SHOW : SW_HIDE);
+
+    SetWindowText(hSubmit, reg ? "Create Account" : "Sign In");
+    SetWindowText(hwnd, reg ? "SmartSpend — Register Account"
+                            : "SmartSpend — Sign In");
+    SetWindowText(hBtnLoginTab, reg ? "Login" : "[ Login ]");
+    SetWindowText(hBtnRegTab,   reg ? "[ Register ]" : "Register");
+    SetWindowText(hErr, "");
+}
+
+static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
+                                    WPARAM wParam, LPARAM lParam) {
+    static HWND hBtnLoginTab, hBtnRegTab;
+    static HWND hUser, hLblName, hName, hPass, hLblPass2, hPass2;
+    static HWND hErr, hSubmit, hExit;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hInst = GetModuleHandle(NULL);
+
+        HWND hTitle = CreateWindowEx(0, "STATIC", "SmartSpend Account Access",
+            WS_CHILD | WS_VISIBLE, 20, 14, 340, 26, hwnd, NULL, hInst, NULL);
+        SendMessage(hTitle, WM_SETFONT, (WPARAM)g_app.hFontTitle, TRUE);
+
+        HWND hSub = CreateWindowEx(0, "STATIC",
+            "Sign in or register a new profile to manage your expenses.",
+            WS_CHILD | WS_VISIBLE, 20, 40, 360, 18, hwnd, NULL, hInst, NULL);
+        SendMessage(hSub, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+
+        hBtnLoginTab = CreateWindowEx(0, "BUTTON", "[ Login ]",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            20, 68, 170, 30, hwnd, (HMENU)AUTH_TAB_LOGIN, hInst, NULL);
+        hBtnRegTab = CreateWindowEx(0, "BUTTON", "Register",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            200, 68, 170, 30, hwnd, (HMENU)AUTH_TAB_REG, hInst, NULL);
+        SendMessage(hBtnLoginTab, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+        SendMessage(hBtnRegTab,   WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+
+        int y = 114, lw = 120, ex = 148, ew = 222;
+
+        HWND hLU = CreateWindowEx(0, "STATIC", "Username:",
+            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hUser = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            ex, y, ew, 24, hwnd, (HMENU)AUTH_USER, hInst, NULL);
+        SendMessage(hLU, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hUser, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        y += 36;
+
+        hLblName = CreateWindowEx(0, "STATIC", "Display Name:",
+            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, (HMENU)AUTH_LBL_NAME, hInst, NULL);
+        hName = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+            ex, y, ew, 24, hwnd, (HMENU)AUTH_NAME, hInst, NULL);
+        SendMessage(hLblName, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hName, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        y += 36;
+
+        HWND hLP = CreateWindowEx(0, "STATIC", "Password:",
+            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, NULL, hInst, NULL);
+        hPass = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
+            ex, y, ew, 24, hwnd, (HMENU)AUTH_PASS, hInst, NULL);
+        SendMessage(hLP, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hPass, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        y += 36;
+
+        hLblPass2 = CreateWindowEx(0, "STATIC", "Confirm Password:",
+            WS_CHILD | WS_VISIBLE, 20, y + 3, lw, 20, hwnd, (HMENU)AUTH_LBL_PASS2, hInst, NULL);
+        hPass2 = CreateWindowEx(WS_EX_CLIENTEDGE, "EDIT", "",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL | ES_PASSWORD,
+            ex, y, ew, 24, hwnd, (HMENU)AUTH_PASS2, hInst, NULL);
+        SendMessage(hLblPass2, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        SendMessage(hPass2, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+        y += 34;
+
+        hErr = CreateWindowEx(0, "STATIC", "",
+            WS_CHILD | WS_VISIBLE, 20, y, 350, 22, hwnd, (HMENU)AUTH_ERR, hInst, NULL);
+        SendMessage(hErr, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
+        y += 28;
+
+        hSubmit = CreateWindowEx(0, "BUTTON", "Sign In",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            148, y, 134, 34, hwnd, (HMENU)AUTH_SUBMIT, hInst, NULL);
+        hExit = CreateWindowEx(0, "BUTTON", "Exit",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+            290, y, 80, 34, hwnd, (HMENU)AUTH_EXIT, hInst, NULL);
+        SendMessage(hSubmit, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+        SendMessage(hExit,   WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        /* Default to Register tab if no accounts exist yet */
+        g_authData.isRegisterMode = (countUsers() == 0) ? 1 : 0;
+        updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
+                         hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+        SetFocus(hUser);
+        return 0;
+    }
+
+    case WM_CTLCOLORSTATIC: {
+        HDC hdcStatic = (HDC)wParam;
+        HWND hCtl = (HWND)lParam;
+        if (hCtl == hErr) {
+            SetTextColor(hdcStatic, CLR_RED);
+            SetBkMode(hdcStatic, TRANSPARENT);
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        }
+        break;
+    }
+
+    case WM_COMMAND:
+        switch (LOWORD(wParam)) {
+        case AUTH_TAB_LOGIN:
+            g_authData.isRegisterMode = 0;
+            updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
+                             hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+            SetFocus(hUser);
+            return 0;
+
+        case AUTH_TAB_REG:
+            g_authData.isRegisterMode = 1;
+            updateAuthModeUI(hwnd, hBtnLoginTab, hBtnRegTab,
+                             hLblName, hName, hLblPass2, hPass2, hSubmit, hErr);
+            SetFocus(hUser);
+            return 0;
+
+        case AUTH_SUBMIT: {
+            char username[MAX_USERNAME_LEN], name[MAX_NAME_LEN];
+            char pass[64], pass2[64], err[128];
+
+            GetWindowText(hUser, username, sizeof(username));
+            GetWindowText(hName, name, sizeof(name));
+            GetWindowText(hPass, pass, sizeof(pass));
+            GetWindowText(hPass2, pass2, sizeof(pass2));
+
+            if (g_authData.isRegisterMode) {
+                if (strcmp(pass, pass2) != 0) {
+                    SetWindowText(hErr, "Passwords do not match.");
+                    return 0;
+                }
+                if (registerUser(username, name, pass, err, sizeof(err))) {
+                    loginUser(username, pass, &g_authData.user, err, sizeof(err));
+                    g_authData.authenticated = 1;
+                    DestroyWindow(hwnd);
+                } else {
+                    SetWindowText(hErr, err);
+                }
+            } else {
+                if (loginUser(username, pass, &g_authData.user, err, sizeof(err))) {
+                    g_authData.authenticated = 1;
+                    DestroyWindow(hwnd);
+                } else {
+                    SetWindowText(hErr, err);
+                }
+            }
+            return 0;
+        }
+
+        case AUTH_EXIT:
+            g_authData.authenticated = 0;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_CLOSE:
+        g_authData.authenticated = 0;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+/* ── Add / Edit Transaction dialog ────────────────────── */
 static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
                                         WPARAM wParam, LPARAM lParam) {
     static HWND hDesc, hAmt, hCat, hDate, hRecur;
@@ -133,43 +423,55 @@ static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
 
         HWND hL1 = CreateWindowEx(0,"STATIC","Description:",
                        WS_CHILD|WS_VISIBLE,18,y,lw,20,hwnd,NULL,hInst,NULL);
-        hDesc = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT","",
-                       WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
+        hDesc = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT",
+                       g_addData.editMode ? g_addData.description : "",
+                       WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
                        ex,y,ew,24,hwnd,(HMENU)DLG_DESC,hInst,NULL);
         y += 36;
 
         HWND hL2 = CreateWindowEx(0,"STATIC","Category:",
                        WS_CHILD|WS_VISIBLE,18,y,lw,20,hwnd,NULL,hInst,NULL);
         hCat = CreateWindowEx(0,"COMBOBOX","",
-                       WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST|WS_VSCROLL,
+                       WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST|WS_VSCROLL,
                        ex,y,ew,200,hwnd,(HMENU)DLG_CATEGORY,hInst,NULL);
-        for (int i = 0; i < g_app.catCount; i++)
+        int selIdx = 0;
+        for (int i = 0; i < g_app.catCount; i++) {
             SendMessage(hCat, CB_ADDSTRING, 0, (LPARAM)g_app.categories[i]);
-        SendMessage(hCat, CB_SETCURSEL, 0, 0);
+            if (g_addData.editMode && strcmp(g_app.categories[i], g_addData.category) == 0)
+                selIdx = i;
+        }
+        SendMessage(hCat, CB_SETCURSEL, selIdx, 0);
         y += 36;
 
         HWND hL3 = CreateWindowEx(0,"STATIC","Amount (Tk):",
                        WS_CHILD|WS_VISIBLE,18,y,lw,20,hwnd,NULL,hInst,NULL);
-        hAmt = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT","",
-                       WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
+        char amtInit[32] = "";
+        if (g_addData.editMode)
+            snprintf(amtInit, sizeof(amtInit), "%.2f", g_addData.amount);
+        hAmt = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT",amtInit,
+                       WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
                        ex,y,ew,24,hwnd,(HMENU)DLG_AMOUNT,hInst,NULL);
         y += 36;
 
         HWND hL4 = CreateWindowEx(0,"STATIC","Date (DD/MM/YYYY):",
                        WS_CHILD|WS_VISIBLE,18,y,lw,20,hwnd,NULL,hInst,NULL);
-        char todayBuf[16];
-        formatDate(time(NULL), todayBuf, sizeof(todayBuf));
-        hDate = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT",todayBuf,
-                       WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
+        char dateInit[16];
+        formatDate(g_addData.editMode ? g_addData.date : time(NULL),
+                   dateInit, sizeof(dateInit));
+        hDate = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT",dateInit,
+                       WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,
                        ex,y,ew,24,hwnd,(HMENU)DLG_DATE,hInst,NULL);
         y += 36;
 
         hRecur = CreateWindowEx(0,"BUTTON","Recurring bill (repeats monthly)",
-                       WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,
+                       WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_AUTOCHECKBOX,
                        ex,y,ew,22,hwnd,(HMENU)DLG_RECURRING,hInst,NULL);
+        if (g_addData.editMode && g_addData.isRecurring)
+            SendMessage(hRecur, BM_SETCHECK, BST_CHECKED, 0);
         y += 42;
 
-        HWND hBtnOk = CreateWindowEx(0,"BUTTON","Add Transaction",
+        HWND hBtnOk = CreateWindowEx(0,"BUTTON",
+                       g_addData.editMode ? "Save Changes" : "Add Transaction",
                        WS_CHILD|WS_VISIBLE|BS_DEFPUSHBUTTON,
                        ex,y,130,32,hwnd,(HMENU)DLG_OK,hInst,NULL);
         HWND hBtnCc = CreateWindowEx(0,"BUTTON","Cancel",
@@ -228,7 +530,7 @@ static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
                 struct tm t2 = {0};
                 t2.tm_mday = d; t2.tm_mon = m - 1; t2.tm_year = y - 1900;
                 g_addData.date = mktime(&t2);
-            } else {
+            } else if (!g_addData.editMode) {
                 g_addData.date = time(NULL);
             }
             g_addData.isRecurring =
@@ -246,6 +548,78 @@ static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
 
     case WM_CLOSE:
         g_addData.confirmed = 0;
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    return DefWindowProc(hwnd, msg, wParam, lParam);
+}
+
+/* ── Per-Entry History Modal Dialog ───────────────────── */
+static LRESULT CALLBACK EntryHistWndProc(HWND hwnd, UINT msg,
+                                         WPARAM wParam, LPARAM lParam) {
+    static HWND hLV;
+    (void)lParam;
+
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hInst = GetModuleHandle(NULL);
+
+        HWND hHdrLbl = CreateWindowEx(0, "STATIC", g_entryHistData.title,
+            WS_CHILD | WS_VISIBLE, 16, 12, 650, 22, hwnd, NULL, hInst, NULL);
+        SendMessage(hHdrLbl, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+
+        hLV = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "",
+            WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
+            16, 42, 650, 270, hwnd, (HMENU)DLG_HIST_LV, hInst, NULL);
+        ListView_SetExtendedListViewStyle(hLV, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+        SendMessage(hLV, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        LVCOLUMN lvc = {0};
+        lvc.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+        struct { const char *name; int w; } cols[] = {
+            {"Timestamp", 145}, {"Action", 85}, {"Amount", 95},
+            {"Category", 105}, {"Change Details", 215}
+        };
+        for (int i = 0; i < 5; i++) {
+            lvc.iSubItem = i;
+            lvc.pszText  = (LPSTR)cols[i].name;
+            lvc.cx       = cols[i].w;
+            ListView_InsertColumn(hLV, i, &lvc);
+        }
+
+        HistoryEntry items[64];
+        int n = getEntryHistory(&g_app.history, g_entryHistData.txId, items, 64);
+        for (int i = 0; i < n; i++) {
+            char dtBuf[24], amtBuf[32];
+            formatDateTime(items[i].timestamp, dtBuf, sizeof(dtBuf));
+            snprintf(amtBuf, sizeof(amtBuf), "Tk %.2f", items[i].amount);
+
+            LVITEM lvi = {0};
+            lvi.mask    = LVIF_TEXT;
+            lvi.iItem   = i;
+            lvi.pszText = dtBuf;
+            int row = ListView_InsertItem(hLV, &lvi);
+            ListView_SetItemText(hLV, row, 1, (LPSTR)items[i].action);
+            ListView_SetItemText(hLV, row, 2, amtBuf);
+            ListView_SetItemText(hLV, row, 3, (LPSTR)items[i].category);
+            ListView_SetItemText(hLV, row, 4, (LPSTR)items[i].details);
+        }
+
+        HWND hCloseBtn = CreateWindowEx(0, "BUTTON", "Close",
+            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
+            576, 322, 90, 30, hwnd, (HMENU)DLG_CANCEL, hInst, NULL);
+        SendMessage(hCloseBtn, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+        return 0;
+    }
+
+    case WM_COMMAND:
+        if (LOWORD(wParam) == DLG_CANCEL || LOWORD(wParam) == DLG_OK) {
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        return 0;
+
+    case WM_CLOSE:
         DestroyWindow(hwnd);
         return 0;
     }
@@ -335,23 +709,59 @@ static LRESULT CALLBACK SetBudgetWndProc(HWND hwnd, UINT msg,
     return DefWindowProc(hwnd, msg, wParam, lParam);
 }
 
+/* ── Open Entry History Modal for selected transaction ── */
+static void openSelectedEntryHistory(HWND hwnd) {
+    int sel = ListView_GetNextItem(g_app.hList, -1, LVNI_SELECTED);
+    if (sel < 0) {
+        MessageBox(hwnd, "Please select a transaction entry to inspect its history.",
+                   "Entry History", MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    LVITEM lvi = {0};
+    lvi.mask  = LVIF_PARAM;
+    lvi.iItem = sel;
+    ListView_GetItem(g_app.hList, &lvi);
+    int txId = (int)lvi.lParam;
+
+    Transaction *t = findTransaction(&g_app.txns, txId);
+    g_entryHistData.txId = txId;
+    if (t) {
+        snprintf(g_entryHistData.title, sizeof(g_entryHistData.title),
+                 "Entry #%d History — %s (%s, Tk %.2f)",
+                 txId, t->description, t->category, t->amount);
+    } else {
+        snprintf(g_entryHistData.title, sizeof(g_entryHistData.title),
+                 "Entry #%d History", txId);
+    }
+    showModal(hwnd, EntryHistWndProc, "Transaction Entry History", 690, 395);
+}
+
 /* ── Content Window Procedure ─────────────────────────── */
 static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                                        WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_ERASEBKGND:
-        return 1; /* Eliminates flicker — double-buffering handled in WM_PAINT */
+        return 1; /* Double-buffering in WM_PAINT */
 
     case WM_SIZE: {
         int cw = LOWORD(lParam), ch = HIWORD(lParam);
 
         /* Top right action buttons */
-        SetWindowPos(g_app.hBtnAdd,       NULL, cw - 300, 14, 130, 32, SWP_NOZORDER);
-        SetWindowPos(g_app.hBtnDel,       NULL, cw - 160, 14, 130, 32, SWP_NOZORDER);
+        SetWindowPos(g_app.hBtnAdd,       NULL, cw - 426, 14, 90,  32, SWP_NOZORDER);
+        SetWindowPos(g_app.hBtnEdit,      NULL, cw - 330, 14, 96,  32, SWP_NOZORDER);
+        SetWindowPos(g_app.hBtnViewHist,  NULL, cw - 228, 14, 102, 32, SWP_NOZORDER);
+        SetWindowPos(g_app.hBtnDel,       NULL, cw - 120, 14, 100, 32, SWP_NOZORDER);
+
         SetWindowPos(g_app.hBtnSetBudget, NULL, cw - 160, 14, 140, 32, SWP_NOZORDER);
 
-        /* ListView on Transactions page with clean margins */
-        SetWindowPos(g_app.hList, NULL, 20, HEADER_H + 14, cw - 40, ch - HEADER_H - 28, SWP_NOZORDER);
+        /* History filter controls in header */
+        SetWindowPos(g_app.hHistFilterEdit, NULL, cw - 266, 17, 70, 26, SWP_NOZORDER);
+        SetWindowPos(g_app.hHistFilterBtn,  NULL, cw - 190, 14, 82, 32, SWP_NOZORDER);
+        SetWindowPos(g_app.hHistAllBtn,     NULL, cw - 102, 14, 82, 32, SWP_NOZORDER);
+
+        /* ListViews */
+        SetWindowPos(g_app.hList,     NULL, 20, HEADER_H + 14, cw - 40, ch - HEADER_H - 28, SWP_NOZORDER);
+        SetWindowPos(g_app.hHistList, NULL, 20, HEADER_H + 14, cw - 40, ch - HEADER_H - 28, SWP_NOZORDER);
 
         /* Interactive controls for Forecast page */
         int fcTop = HEADER_H + 215;
@@ -371,30 +781,39 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
         return 0;
     }
 
+    case WM_NOTIFY: {
+        NMHDR *nm = (NMHDR *)lParam;
+        if (nm && nm->idFrom == IDC_LIST_TRANS && nm->code == NM_DBLCLK) {
+            openSelectedEntryHistory(g_app.hMain);
+            return 0;
+        }
+        break;
+    }
+
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC hdcReal = BeginPaint(hwnd, &ps);
         RECT rc;
         GetClientRect(hwnd, &rc);
 
-        /* Create Double-Buffer Memory DC */
         HDC hdc = CreateCompatibleDC(hdcReal);
         HBITMAP hMemBmp = CreateCompatibleBitmap(hdcReal, rc.right, rc.bottom);
         HBITMAP hOldBmp = (HBITMAP)SelectObject(hdc, hMemBmp);
 
-        /* Fill background */
         HBRUSH hBg = CreateSolidBrush(CLR_BG);
         FillRect(hdc, &rc, hBg);
         DeleteObject(hBg);
 
         int pg = g_app.currentPage;
         static const char *titles[PAGE_COUNT] = {
-            "Dashboard", "Transactions Registry", "Budget Enforcer",
-            "Analytics & Insights", "Forecast & Savings Simulator", "Exports & Reports"
+            "Dashboard", "Transactions Registry", "Entry Change History",
+            "Budget Enforcer", "Analytics & Insights",
+            "Forecast & Savings Simulator", "Exports & Reports"
         };
         static const char *subtitles[PAGE_COUNT] = {
             "Real-time overview of your finances and monthly spending trends",
-            "Record, categorize, and organize your expenses",
+            "Add, edit, delete, or double-click any entry to view its history",
+            "Complete audit log of creation, edits, recurring bills, and deletions",
             "Monitor spending limits and keep your budget in check",
             "Deep breakdown of spending behavior and category distribution",
             "Predict upcoming month expenses and calculate lifestyle savings",
@@ -422,7 +841,12 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
         SetTextColor(hdc, CLR_TEXT_MUTED);
         TextOut(hdc, 25, 36, subtitles[pg], (int)strlen(subtitles[pg]));
 
-        /* Render Active Page Content */
+        if (pg == PAGE_HISTORY) {
+            SelectObject(hdc, g_app.hFontSmall);
+            SetTextColor(hdc, CLR_TEXT_MUTED);
+            TextOut(hdc, rc.right - 332, 22, "Entry ID:", 9);
+        }
+
         RECT content = {rc.left + 20, rc.top + HEADER_H + 14, rc.right - 20, rc.bottom - 14};
 
         switch (pg) {
@@ -476,7 +900,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                 SetTextColor(hdc, CLR_TEXT_DARK);
                 TextOut(hdc, cx + 16, listY + 12, "Recent Activity Log", 19);
 
-                /* Table Header */
                 int thY = listY + 38;
                 HBRUSH hThBg = CreateSolidBrush(RGB(248, 250, 252));
                 RECT thRect = {cx + 14, thY, content.right - 14, thY + 24};
@@ -485,13 +908,12 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
 
                 SelectObject(hdc, g_app.hFontBold);
                 SetTextColor(hdc, CLR_TEXT_MUTED);
-                TextOut(hdc, cx + 24, thY + 4, "Date", 4);
+                TextOut(hdc, cx + 24,  thY + 4, "Date", 4);
                 TextOut(hdc, cx + 130, thY + 4, "Description", 11);
                 TextOut(hdc, cx + 380, thY + 4, "Category", 8);
                 TextOut(hdc, cx + 520, thY + 4, "Amount", 6);
                 TextOut(hdc, cx + 640, thY + 4, "Type", 4);
 
-                /* Table Rows */
                 int rowY = thY + 28;
                 SelectObject(hdc, g_app.hFontRegular);
                 int shown = 0;
@@ -501,7 +923,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                     formatDate(tr->date, dBuf, sizeof(dBuf));
                     snprintf(amtBuf, sizeof(amtBuf), "Tk %.2f", tr->amount);
 
-                    /* Row divider */
                     HPEN hRowPen = CreatePen(PS_SOLID, 1, RGB(241, 245, 249));
                     SelectObject(hdc, hRowPen);
                     MoveToEx(hdc, cx + 14, rowY, NULL);
@@ -531,12 +952,18 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                     }
                     rowY += 28;
                 }
+                if (g_app.txns.count == 0) {
+                    SetTextColor(hdc, CLR_TEXT_MUTED);
+                    TextOut(hdc, cx + 24, rowY + 8,
+                            "No transactions yet. Go to Transactions -> '+ Add' to record your first expense.", 80);
+                }
             }
             break;
         }
 
         case PAGE_TRANSACTIONS:
-            /* Managed via native ListView control hList with modern margins */
+        case PAGE_HISTORY:
+            /* Managed via native ListView controls */
             break;
 
         case PAGE_BUDGET: {
@@ -578,7 +1005,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             snprintf(b4, sizeof(b4), "%d entries", g_app.txns.count);
             drawCard(hdc, cx + 3*(cardW + 12), cy, cardW, cardH, "TRANSACTIONS", b4, "Total recorded transactions", RGB(14, 165, 233));
 
-            /* Category Spending Chart */
             int chartY = cy + cardH + 16;
             int chartH = 240;
             drawRoundRect(hdc, cx, chartY, content.right - content.left, chartH,
@@ -600,10 +1026,9 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
         case PAGE_FORECAST: {
             int cx = content.left, cy = content.top;
 
-            /* ── Section 1: Predictive Forecast Cards ── */
-            double nextMonthFc = forecastNextMonth(&g_app.txns);
-            double qtrOutlook   = nextMonthFc * 3.0;
-            double annualRunRate= nextMonthFc * 12.0;
+            double nextMonthFc   = forecastNextMonth(&g_app.txns);
+            double qtrOutlook    = nextMonthFc * 3.0;
+            double annualRunRate = nextMonthFc * 12.0;
 
             int nCards = 3;
             int cardW = (content.right - content.left - (nCards - 1) * 12) / nCards;
@@ -622,7 +1047,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             drawCard(hdc, cx + 2*(cardW + 12), cy, cardW, cardH,
                      "ANNUAL RUN-RATE", f3, "Projected 12-month expenditure", RGB(14, 165, 233));
 
-            /* ── Section 2: Interactive What-If Simulator Card ── */
             int simY = cy + cardH + 16;
             int simH = 150;
             drawRoundRect(hdc, cx, simY, content.right - content.left, simH,
@@ -637,13 +1061,11 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             TextOut(hdc, cx + 20, simY + 34,
                     "Select a spending category and test percentage cuts to see immediate monthly & annual savings:", 95);
 
-            /* Labels for controls */
             SelectObject(hdc, g_app.hFontBold);
             SetTextColor(hdc, CLR_TEXT_DARK);
             TextOut(hdc, cx + 20, simY + 58, "1. Category:", 12);
             TextOut(hdc, cx + 210, simY + 58, "2. Spending Cut (%):", 20);
 
-            /* Savings Outcome Banner on the Right */
             int resX = cx + (content.right - content.left) - 340;
             int resW = 320;
             int resH = 110;
@@ -675,7 +1097,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             SetTextColor(hdc, CLR_TEXT_MUTED);
             TextOut(hdc, resX + 16, resY + 86, "Pure cash retained in your pocket!", 34);
 
-            /* ── Section 3: Fixed Recurring Commitments Table ── */
             int recY = simY + simH + 16;
             int recH = content.bottom - recY;
             if (recH > 60) {
@@ -700,7 +1121,7 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                         recurringTotal += rt->amount;
 
                         char line[256];
-                        snprintf(line, sizeof(line), "• %-26s [%-12s]   Tk %.2f / month",
+                        snprintf(line, sizeof(line), "- %-26s [%-12s]   Tk %.2f / month",
                                  rt->description, rt->category, rt->amount);
 
                         SetTextColor(hdc, CLR_TEXT_DARK);
@@ -726,7 +1147,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             int cardW = (content.right - content.left - 24) / 2;
             int cardH = 260;
 
-            /* Left Card: CSV Export */
             drawRoundRect(hdc, cx, cy, cardW, cardH, CARD_R, CLR_CARD, CLR_BORDER);
             SelectObject(hdc, g_app.hFontHeading);
             SetTextColor(hdc, CLR_TEXT_DARK);
@@ -741,7 +1161,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             SetTextColor(hdc, CLR_ACCENT);
             TextOut(hdc, cx + 24, cy + 120, "Output Destination: exports/transactions.csv", 44);
 
-            /* Right Card: Full Audit Report */
             int rx = cx + cardW + 24;
             drawRoundRect(hdc, rx, cy, cardW, cardH, CARD_R, CLR_CARD, CLR_BORDER);
             SelectObject(hdc, g_app.hFontHeading);
@@ -763,7 +1182,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
             break;
         }
 
-        /* Blit double-buffer to actual screen */
         BitBlt(hdcReal, 0, 0, rc.right, rc.bottom, hdc, 0, 0, SRCCOPY);
 
         SelectObject(hdc, hOldBmp);
@@ -775,7 +1193,6 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
     }
 
     case WM_COMMAND:
-        /* Forward all commands to main window */
         SendMessage(g_app.hMain, WM_COMMAND, wParam, lParam);
         return 0;
     }
@@ -804,19 +1221,27 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         hSidebarBrush = CreateSolidBrush(CLR_SIDEBAR);
         g_app.hMain   = hwnd;
 
-        initFonts();
-
         /* Navigation Buttons */
         static const char *navLabels[PAGE_COUNT] = {
             "  Dashboard",
             "  Transactions",
+            "  Entry History",
             "  Budget Tracker",
             "  Insights & Trends",
             "  Forecast & Simulator",
             "  Export Data"
         };
         for (int i = 0; i < PAGE_COUNT; i++)
-            createNavButton(hInst, i, navLabels[i], 12, HEADER_H + 16 + i * (NAV_BTN_H + 6));
+            createNavButton(hInst, i, navLabels[i], 12, HEADER_H + 14 + i * (NAV_BTN_H + 5));
+
+        /* Logout Button in Sidebar Bottom */
+        g_app.hBtnLogout = CreateWindowEx(
+            0, "BUTTON", "Logout / Switch User",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+            14, 0, SIDEBAR_W - 28, 30,
+            hwnd, (HMENU)IDC_BTN_LOGOUT, hInst, NULL
+        );
+        SendMessage(g_app.hBtnLogout, WM_SETFONT, (WPARAM)g_app.hFontSmall, TRUE);
 
         /* Content Window */
         RECT cr;
@@ -852,31 +1277,83 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         HWND hHdr = ListView_GetHeader(g_app.hList);
         if (hHdr) SendMessage(hHdr, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
-        /* ListView Columns */
         LVCOLUMN lvc = {0};
         lvc.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
         struct { const char *name; int w; } cols[] = {
-            {"Date", 110}, {"Description", 260}, {"Category", 140},
-            {"Amount (Tk)", 120}, {"Recurring Type", 140}
+            {"ID", 60}, {"Date", 105}, {"Description", 250}, {"Category", 130},
+            {"Amount (Tk)", 115}, {"Recurring", 110}
         };
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             lvc.iSubItem = i;
             lvc.pszText  = (LPSTR)cols[i].name;
             lvc.cx       = cols[i].w;
             ListView_InsertColumn(g_app.hList, i, &lvc);
         }
 
-        /* Top Action Buttons inside Content window */
-        g_app.hBtnAdd = CreateWindowEx(0,"BUTTON","+ Add Transaction",
-            WS_CHILD|BS_PUSHBUTTON, 0,0,130,32,
+        /* History ListView */
+        g_app.hHistList = CreateWindowEx(
+            WS_EX_CLIENTEDGE, WC_LISTVIEW, "",
+            WS_CHILD | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
+            20, HEADER_H + 14, cw - 40, ch - HEADER_H - 28,
+            g_app.hContent, (HMENU)IDC_LIST_HISTORY, hInst, NULL
+        );
+        ListView_SetExtendedListViewStyle(g_app.hHistList,
+            LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+        SendMessage(g_app.hHistList, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        HWND hHistHdr = ListView_GetHeader(g_app.hHistList);
+        if (hHistHdr) SendMessage(hHistHdr, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+
+        struct { const char *name; int w; } hCols[] = {
+            {"Entry ID", 70}, {"Timestamp", 145}, {"Action", 90},
+            {"Description", 170}, {"Category", 105}, {"Amount", 100},
+            {"Change Details", 230}
+        };
+        for (int i = 0; i < 7; i++) {
+            lvc.iSubItem = i;
+            lvc.pszText  = (LPSTR)hCols[i].name;
+            lvc.cx       = hCols[i].w;
+            ListView_InsertColumn(g_app.hHistList, i, &lvc);
+        }
+
+        /* Transactions Top Action Buttons */
+        g_app.hBtnAdd = CreateWindowEx(0,"BUTTON","+ Add",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,90,32,
             g_app.hContent,(HMENU)IDC_BTN_ADD,hInst,NULL);
         SendMessage(g_app.hBtnAdd, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
-        g_app.hBtnDel = CreateWindowEx(0,"BUTTON","Delete Selected",
-            WS_CHILD|BS_PUSHBUTTON, 0,0,130,32,
+        g_app.hBtnEdit = CreateWindowEx(0,"BUTTON","Edit Selected",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,96,32,
+            g_app.hContent,(HMENU)IDC_BTN_EDIT,hInst,NULL);
+        SendMessage(g_app.hBtnEdit, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        g_app.hBtnViewHist = CreateWindowEx(0,"BUTTON","Entry History",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,102,32,
+            g_app.hContent,(HMENU)IDC_BTN_VIEW_HIST,hInst,NULL);
+        SendMessage(g_app.hBtnViewHist, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        g_app.hBtnDel = CreateWindowEx(0,"BUTTON","Delete",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,100,32,
             g_app.hContent,(HMENU)IDC_BTN_DELETE,hInst,NULL);
         SendMessage(g_app.hBtnDel, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
 
+        /* History Filter Controls */
+        g_app.hHistFilterEdit = CreateWindowEx(WS_EX_CLIENTEDGE,"EDIT","",
+            WS_CHILD|ES_AUTOHSCROLL|ES_NUMBER, 0,0,70,26,
+            g_app.hContent,(HMENU)IDC_EDIT_HIST_FILTER,hInst,NULL);
+        SendMessage(g_app.hHistFilterEdit, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        g_app.hHistFilterBtn = CreateWindowEx(0,"BUTTON","Filter ID",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,82,32,
+            g_app.hContent,(HMENU)IDC_BTN_HIST_FILTER,hInst,NULL);
+        SendMessage(g_app.hHistFilterBtn, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
+
+        g_app.hHistAllBtn = CreateWindowEx(0,"BUTTON","Show All",
+            WS_CHILD|BS_PUSHBUTTON, 0,0,82,32,
+            g_app.hContent,(HMENU)IDC_BTN_HIST_ALL,hInst,NULL);
+        SendMessage(g_app.hHistAllBtn, WM_SETFONT, (WPARAM)g_app.hFontRegular, TRUE);
+
+        /* Budget Button */
         g_app.hBtnSetBudget = CreateWindowEx(0,"BUTTON","+ Set Budget",
             WS_CHILD|BS_PUSHBUTTON, 0,0,140,32,
             g_app.hContent,(HMENU)IDC_BTN_SETBUDGET,hInst,NULL);
@@ -919,12 +1396,12 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         SendMessage(g_app.hFcCalcBtn, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
         /* Export Page Buttons */
-        g_app.hBtnExportCSV = CreateWindowEx(0,"BUTTON","📥 Export to CSV Spreadsheet",
+        g_app.hBtnExportCSV = CreateWindowEx(0,"BUTTON","Export to CSV Spreadsheet",
             WS_CHILD|BS_PUSHBUTTON, 0,0,240,38,
             g_app.hContent,(HMENU)IDC_BTN_EXPORTCSV,hInst,NULL);
         SendMessage(g_app.hBtnExportCSV, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
-        g_app.hBtnExportRpt = CreateWindowEx(0,"BUTTON","📄 Generate Full Audit Report",
+        g_app.hBtnExportRpt = CreateWindowEx(0,"BUTTON","Generate Full Audit Report",
             WS_CHILD|BS_PUSHBUTTON, 0,0,240,38,
             g_app.hContent,(HMENU)IDC_BTN_EXPORTRPT,hInst,NULL);
         SendMessage(g_app.hBtnExportRpt, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
@@ -933,24 +1410,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         GetClientRect(g_app.hContent, &contentRect);
         SendMessage(g_app.hContent, WM_SIZE, 0,
                     MAKELPARAM(contentRect.right, contentRect.bottom));
-
-        /* Load Data */
-        initList(&g_app.txns);
-        g_app.budgets.count = 0;
-        loadTransactions(&g_app.txns);
-        loadBudgets(&g_app.budgets);
-        initCategories(g_app.categories, &g_app.catCount);
-        collectCategories(&g_app.txns, g_app.categories, &g_app.catCount);
-        applyRecurring(&g_app.txns);
-        saveTransactions(&g_app.txns);
-
-        /* Populate Category Dropdown */
-        for (int i = 0; i < g_app.catCount; i++)
-            SendMessage(g_app.hFcCatCombo, CB_ADDSTRING, 0, (LPARAM)g_app.categories[i]);
-        SendMessage(g_app.hFcCatCombo, CB_SETCURSEL, 0, 0);
-
-        refreshList();
-        runForecastCalculation();
 
         g_app.currentPage = PAGE_DASHBOARD;
         updatePageLayout();
@@ -970,9 +1429,11 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
 
         for (int i = 0; i < PAGE_COUNT; i++) {
             SetWindowPos(g_app.hNavBtns[i], NULL,
-                         12, HEADER_H + 16 + i * (NAV_BTN_H + 6),
+                         12, HEADER_H + 14 + i * (NAV_BTN_H + 5),
                          SIDEBAR_W - 24, NAV_BTN_H, SWP_NOZORDER);
         }
+        SetWindowPos(g_app.hBtnLogout, NULL,
+                     14, H - STATUS_H - 42, SIDEBAR_W - 28, 30, SWP_NOZORDER);
         return 0;
     }
 
@@ -982,11 +1443,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         RECT rc;
         GetClientRect(hwnd, &rc);
 
-        /* Sidebar Background */
         RECT sideRect = {0, 0, SIDEBAR_W, rc.bottom};
         FillRect(hdc, &sideRect, hSidebarBrush);
 
-        /* App Branding in Sidebar */
         SetBkMode(hdc, TRANSPARENT);
         SelectObject(hdc, g_app.hFontHeading);
         SetTextColor(hdc, CLR_WHITE);
@@ -996,19 +1455,34 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         SetTextColor(hdc, RGB(148, 163, 184));
         TextOut(hdc, 20, 38, "Personal Finance Tracker", 24);
 
-        /* Sidebar separator line */
         HPEN hPen = CreatePen(PS_SOLID, 1, RGB(30, 41, 59));
         SelectObject(hdc, hPen);
         MoveToEx(hdc, 12, HEADER_H, NULL);
         LineTo(hdc, SIDEBAR_W - 12, HEADER_H);
         DeleteObject(hPen);
 
+        /* Signed-in User Badge above Logout button */
+        if (g_app.isLoggedIn) {
+            int badgeY = rc.bottom - STATUS_H - 96;
+            drawRoundRect(hdc, 12, badgeY, SIDEBAR_W - 24, 46, 6,
+                          RGB(30, 41, 59), RGB(51, 65, 85));
+            SelectObject(hdc, g_app.hFontBold);
+            SetTextColor(hdc, CLR_WHITE);
+            TextOut(hdc, 22, badgeY + 7, g_app.currentUser.displayName,
+                    (int)strlen(g_app.currentUser.displayName));
+
+            char userTag[40];
+            snprintf(userTag, sizeof(userTag), "@%s", g_app.currentUser.username);
+            SelectObject(hdc, g_app.hFontSmall);
+            SetTextColor(hdc, RGB(148, 163, 184));
+            TextOut(hdc, 22, badgeY + 25, userTag, (int)strlen(userTag));
+        }
+
         EndPaint(hwnd, &ps);
         return 0;
     }
 
     case WM_DRAWITEM: {
-        /* Owner-draw sidebar navigation buttons */
         DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
         int idx = (int)(dis->CtlID - IDC_NAV_FIRST);
         if (idx < 0 || idx >= PAGE_COUNT) break;
@@ -1024,7 +1498,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         FillRect(dis->hDC, &dis->rcItem, hBr);
         DeleteObject(hBr);
 
-        /* Accent bar on the left of the active tab */
         if (isActive) {
             HBRUSH hLine = CreateSolidBrush(CLR_WHITE);
             RECT lineR = {dis->rcItem.left, dis->rcItem.top + 4,
@@ -1033,7 +1506,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             DeleteObject(hLine);
         }
 
-        /* Button Text */
         char btnText[64];
         GetWindowText(dis->hwndItem, btnText, sizeof(btnText));
         SetBkMode(dis->hDC, TRANSPARENT);
@@ -1069,26 +1541,103 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         if (id == IDC_BTN_FC_CALC) { runForecastCalculation(); return 0; }
         if (id == IDC_COMBO_FC_CAT && HIWORD(wParam) == CBN_SELCHANGE) { runForecastCalculation(); return 0; }
 
+        /* History Filter Controls */
+        if (id == IDC_BTN_HIST_FILTER) {
+            char buf[32];
+            GetWindowText(g_app.hHistFilterEdit, buf, sizeof(buf));
+            g_app.histFilterTxId = atoi(buf);
+            refreshHistoryList();
+            return 0;
+        }
+        if (id == IDC_BTN_HIST_ALL) {
+            g_app.histFilterTxId = 0;
+            SetWindowText(g_app.hHistFilterEdit, "");
+            refreshHistoryList();
+            return 0;
+        }
+
         switch (id) {
         case IDC_BTN_ADD: {
-            g_addData.confirmed = 0;
+            memset(&g_addData, 0, sizeof(g_addData));
+            g_addData.editMode = 0;
             showModal(hwnd, AddTransWndProc, "Add New Transaction", 410, 290);
             if (g_addData.confirmed) {
-                addTransaction(&g_app.txns,
-                               g_addData.description,
-                               g_addData.category,
-                               g_addData.amount,
-                               g_addData.date,
-                               g_addData.isRecurring);
+                if (addTransaction(&g_app.txns,
+                                   g_addData.description,
+                                   g_addData.category,
+                                   g_addData.amount,
+                                   g_addData.date,
+                                   g_addData.isRecurring)) {
+                    Transaction *added = &g_app.txns.items[g_app.txns.count - 1];
+                    char details[MAX_DETAIL_LEN];
+                    snprintf(details, sizeof(details),
+                             "Created entry: Tk %.2f in %s",
+                             added->amount, added->category);
+                    recordHistory(&g_app.history, added->id, "CREATED", added, details);
+                    collectCategories(&g_app.txns, g_app.categories, &g_app.catCount);
+                    saveTransactions(&g_app.txns);
+                    saveHistory(&g_app.history);
+                    refreshList();
+                    refreshHistoryList();
+                    runForecastCalculation();
+                    setStatus("Transaction added and recorded in history.");
+                    InvalidateRect(g_app.hContent, NULL, TRUE);
+                }
+            }
+            return 0;
+        }
+
+        case IDC_BTN_EDIT: {
+            int sel = ListView_GetNextItem(g_app.hList, -1, LVNI_SELECTED);
+            if (sel < 0) {
+                MessageBox(hwnd, "Please select a transaction to edit.", "Edit Transaction",
+                           MB_OK | MB_ICONINFORMATION);
+                return 0;
+            }
+            LVITEM lvi = {0};
+            lvi.mask  = LVIF_PARAM;
+            lvi.iItem = sel;
+            ListView_GetItem(g_app.hList, &lvi);
+            int txId = (int)lvi.lParam;
+
+            Transaction *t = findTransaction(&g_app.txns, txId);
+            if (!t) return 0;
+
+            Transaction before = *t;
+            memset(&g_addData, 0, sizeof(g_addData));
+            g_addData.editMode    = 1;
+            g_addData.txId        = txId;
+            g_addData.amount      = t->amount;
+            g_addData.date        = t->date;
+            g_addData.isRecurring = t->isRecurring;
+            strncpy(g_addData.description, t->description, MAX_DESC_LEN - 1);
+            strncpy(g_addData.category,    t->category,    MAX_CAT_LEN - 1);
+
+            showModal(hwnd, AddTransWndProc, "Edit Transaction", 410, 290);
+            if (g_addData.confirmed) {
+                updateTransaction(&g_app.txns, txId,
+                                  g_addData.description,
+                                  g_addData.category,
+                                  g_addData.amount,
+                                  g_addData.date,
+                                  g_addData.isRecurring);
+                Transaction *after = findTransaction(&g_app.txns, txId);
+                recordEditHistory(&g_app.history, &before, after);
                 collectCategories(&g_app.txns, g_app.categories, &g_app.catCount);
                 saveTransactions(&g_app.txns);
+                saveHistory(&g_app.history);
                 refreshList();
+                refreshHistoryList();
                 runForecastCalculation();
-                setStatus("Transaction successfully added.");
+                setStatus("Transaction updated and logged to history.");
                 InvalidateRect(g_app.hContent, NULL, TRUE);
             }
             return 0;
         }
+
+        case IDC_BTN_VIEW_HIST:
+            openSelectedEntryHistory(hwnd);
+            return 0;
 
         case IDC_BTN_DELETE: {
             int sel = ListView_GetNextItem(g_app.hList, -1, LVNI_SELECTED);
@@ -1104,11 +1653,21 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             int txId = (int)lvi.lParam;
             if (MessageBox(hwnd, "Are you sure you want to delete this transaction?", "Confirm Delete",
                            MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                Transaction *t = findTransaction(&g_app.txns, txId);
+                if (t) {
+                    char details[MAX_DETAIL_LEN];
+                    snprintf(details, sizeof(details),
+                             "Deleted entry '%s' (Tk %.2f, %s)",
+                             t->description, t->amount, t->category);
+                    recordHistory(&g_app.history, txId, "DELETED", t, details);
+                }
                 deleteTransaction(&g_app.txns, txId);
                 saveTransactions(&g_app.txns);
+                saveHistory(&g_app.history);
                 refreshList();
+                refreshHistoryList();
                 runForecastCalculation();
-                setStatus("Transaction deleted.");
+                setStatus("Transaction deleted and logged to history.");
                 InvalidateRect(g_app.hContent, NULL, TRUE);
             }
             return 0;
@@ -1149,14 +1708,39 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             }
             return 0;
         }
+
+        case IDC_BTN_LOGOUT: {
+            saveTransactions(&g_app.txns);
+            saveBudgets(&g_app.budgets);
+            saveHistory(&g_app.history);
+            g_app.isLoggedIn = 0;
+            ShowWindow(hwnd, SW_HIDE);
+
+            memset(&g_authData, 0, sizeof(g_authData));
+            showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+            if (g_authData.authenticated) {
+                loadUserWorkspace(&g_authData.user);
+                g_app.currentPage = PAGE_DASHBOARD;
+                updatePageLayout();
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+                UpdateWindow(hwnd);
+            } else {
+                DestroyWindow(hwnd);
+            }
+            return 0;
+        }
         }
         return 0;
     }
 
     case WM_DESTROY:
-        saveTransactions(&g_app.txns);
-        saveBudgets(&g_app.budgets);
+        if (g_app.isLoggedIn) {
+            saveTransactions(&g_app.txns);
+            saveBudgets(&g_app.budgets);
+            saveHistory(&g_app.history);
+        }
         freeList(&g_app.txns);
+        freeHistory(&g_app.history);
         cleanupFonts();
         DeleteObject(hSidebarBrush);
         PostQuitMessage(0);
@@ -1192,25 +1776,52 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
 
-        TransactionList txns;
-        BudgetList      budgets;
-        char            categories[MAX_CATEGORIES][MAX_CAT_LEN];
-        int             catCount = 0;
+        while (1) {
+            User currentUser;
+            if (!runAuthCli(&currentUser)) break;
 
-        initList(&txns);
-        budgets.count = 0;
-        loadTransactions(&txns);
-        loadBudgets(&budgets);
-        initCategories(categories, &catCount);
-        collectCategories(&txns, categories, &catCount);
-        applyRecurring(&txns);
-        saveTransactions(&txns);
+            setStorageUser(currentUser.username);
 
-        runCliMenu(&txns, &budgets, categories, &catCount);
+            TransactionList txns;
+            BudgetList      budgets;
+            HistoryList     history;
+            char            categories[MAX_CATEGORIES][MAX_CAT_LEN];
+            int             catCount = 0;
 
-        freeList(&txns);
+            initList(&txns);
+            initHistory(&history);
+            budgets.count = 0;
+
+            loadTransactions(&txns);
+            loadBudgets(&budgets);
+            loadHistory(&history);
+            backfillHistory(&history, &txns);
+            initCategories(categories, &catCount);
+            collectCategories(&txns, categories, &catCount);
+
+            int beforeRec = txns.count;
+            applyRecurring(&txns);
+            for (int i = beforeRec; i < txns.count; i++) {
+                char details[MAX_DETAIL_LEN];
+                snprintf(details, sizeof(details),
+                         "Auto-generated recurring expense (Tk %.2f)",
+                         txns.items[i].amount);
+                recordHistory(&history, txns.items[i].id, "RECURRING",
+                              &txns.items[i], details);
+            }
+            saveTransactions(&txns);
+            saveHistory(&history);
+
+            int relogin = runCliMenu(&currentUser, &txns, &budgets, &history,
+                                     categories, &catCount);
+            freeList(&txns);
+            freeHistory(&history);
+            if (!relogin) break;
+        }
         return 0;
     }
+
+    initFonts();
 
     /* Register Main Window Class */
     WNDCLASSEX wcMain    = {0};
@@ -1244,15 +1855,27 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
     wcDlg.lpszClassName = CLS_DIALOG;
     RegisterClassEx(&wcDlg);
 
+    /* Authenticate User before launching Main Window */
+    memset(&g_authData, 0, sizeof(g_authData));
+    showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+    if (!g_authData.authenticated) {
+        cleanupFonts();
+        return 0;
+    }
+
     /* Create Main Application Window */
     HWND hMain = CreateWindowEx(
         0, CLS_MAIN, "SmartSpend — Personal Finance Tracker",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1150, 750,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1180, 760,
         NULL, NULL, hInst, NULL
     );
-    if (!hMain) return 1;
+    if (!hMain) {
+        cleanupFonts();
+        return 1;
+    }
 
+    loadUserWorkspace(&g_authData.user);
     ShowWindow(hMain, (nCmdShow == SW_HIDE || nCmdShow == 0) ? SW_SHOWNORMAL : nCmdShow);
     UpdateWindow(hMain);
 
