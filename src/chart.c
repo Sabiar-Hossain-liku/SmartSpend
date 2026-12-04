@@ -148,9 +148,9 @@ void drawBudgetBars(HDC hdc, RECT rect, const TransactionList *list,
         /* Status badge text (Remaining / Exceeded) */
         char statusBuf[64];
         if (isOver)
-            snprintf(statusBuf, sizeof(statusBuf), "[!] Exceeded by Tk %.2f", -diff);
+            snprintf(statusBuf, sizeof(statusBuf), "⚠️ Exceeded by Tk %.2f", -diff);
         else
-            snprintf(statusBuf, sizeof(statusBuf), "Remaining: Tk %.2f", diff);
+            snprintf(statusBuf, sizeof(statusBuf), "✓ Remaining: Tk %.2f", diff);
 
         SelectObject(hdc, g_app.hFontSmall);
         SetTextColor(hdc, col);

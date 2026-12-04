@@ -7,15 +7,9 @@ smartspend.exe
 smartspend_cli.exe
 test_runner.exe
 
-# Developer secrets (never commit real credentials)
-src/dev_mail_config.h
-
 # Local data & export files
 data/*.dat
 data/*.csv
-data/*.txt
-data/*.cfg
-data/*.tmp
 exports/
 tests_output/
 

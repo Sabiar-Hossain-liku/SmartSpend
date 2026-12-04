@@ -191,75 +191,33 @@ void test_export_operations(void) {
 void test_auth_registration_and_login(void) {
     system("if not exist tests_output mkdir tests_output 2>nul");
     remove("tests_output/test_users.dat");
-    remove("tests_output/test_outbox.txt");
-    remove("tests_output/test_smtp.cfg");
     setUsersFile("tests_output/test_users.dat");
-    setOutboxFile("tests_output/test_outbox.txt");
-    setSmtpConfigFile("tests_output/test_smtp.cfg");
 
     char err[128];
     User loggedIn;
-    int sentSmtp = 0;
 
     assert(isValidUsername("liku_01") == 1);
     assert(isValidUsername("ab") == 0);
     assert(isValidUsername("bad user!") == 0);
 
-    assert(isValidEmail("liku@example.com") == 1);
-    assert(isValidEmail("bad-email") == 0);
-    assert(isValidEmail("a@b") == 0);
+    /* Short password rejected */
+    assert(registerUser("liku", "Sabiar Liku", "123", err, sizeof(err)) == 0);
 
-    /* Invalid email and short password rejected */
-    assert(registerUser("liku", "Sabiar Liku", "bad", "secret123",
-                        &sentSmtp, err, sizeof(err)) == 0);
-    assert(registerUser("liku", "Sabiar Liku", "liku@example.com", "123",
-                        &sentSmtp, err, sizeof(err)) == 0);
-
-    /* Valid registration creates unverified user and writes verification email */
-    assert(registerUser("liku", "Sabiar Liku", "liku@example.com", "secret123",
-                        &sentSmtp, err, sizeof(err)) == 1);
-    assert(sentSmtp == 0);
+    /* Valid registration */
+    assert(registerUser("liku", "Sabiar Liku", "secret123", err, sizeof(err)) == 1);
     assert(userExists("liku") == 1);
-    assert(emailExists("LIKU@EXAMPLE.COM") == 1);
     assert(countUsers() == 1);
 
-    /* Duplicate username or duplicate email rejected */
-    assert(registerUser("liku", "Another", "other@example.com", "pass999",
-                        &sentSmtp, err, sizeof(err)) == 0);
-    assert(registerUser("liku2", "Another", "liku@example.com", "pass999",
-                        &sentSmtp, err, sizeof(err)) == 0);
+    /* Duplicate registration rejected */
+    assert(registerUser("liku", "Another", "pass999", err, sizeof(err)) == 0);
 
-    /* Wrong password returns 0; correct password before email verification returns -1 */
+    /* Wrong password fails, right password succeeds */
     assert(loginUser("liku", "wrongpass", &loggedIn, err, sizeof(err)) == 0);
-    assert(loginUser("liku", "secret123", &loggedIn, err, sizeof(err)) == -1);
-    assert(loggedIn.isVerified == 0);
-    assert(strlen(loggedIn.verifyCode) == 6);
-
-    /* Wrong verification code fails */
-    assert(verifyUserEmail("liku", "000000", &loggedIn, err, sizeof(err)) == 0);
-
-    /* Resend changes/regenerates code and still verifies with the updated code */
-    char oldCode[MAX_CODE_LEN];
-    strncpy(oldCode, loggedIn.verifyCode, sizeof(oldCode) - 1);
-    oldCode[sizeof(oldCode) - 1] = '\0';
-    assert(resendVerificationCode("liku@example.com", &sentSmtp, err, sizeof(err)) == 1);
-    assert(loginUser("liku", "secret123", &loggedIn, err, sizeof(err)) == -1);
-    assert(strlen(loggedIn.verifyCode) == 6);
-
-    /* Verify with the active code */
-    assert(verifyUserEmail("liku@example.com", loggedIn.verifyCode,
-                           &loggedIn, err, sizeof(err)) == 1);
-    assert(loggedIn.isVerified == 1);
-
-    /* Now login succeeds by both username and email */
     assert(loginUser("liku", "secret123", &loggedIn, err, sizeof(err)) == 1);
-    assert(loginUser("Liku@Example.com", "secret123", &loggedIn, err, sizeof(err)) == 1);
     assert(strcmp(loggedIn.username, "liku") == 0);
     assert(strcmp(loggedIn.displayName, "Sabiar Liku") == 0);
 
     setUsersFile(NULL);
-    setOutboxFile(NULL);
-    setSmtpConfigFile(NULL);
 }
 
 void test_entry_history_and_persistence(void) {
