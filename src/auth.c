@@ -1,9 +1,25 @@
+#define WIN32_LEAN_AND_MEAN
+#undef  UNICODE
+#undef  _UNICODE
+#include <windows.h>
+#include <winhttp.h>
+
 #include "auth.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
+
+#if defined(__has_include)
+#  if __has_include("dev_mail_config.h")
+#    include "dev_mail_config.h"
+#  else
+#    include "dev_mail_config.example.h"
+#  endif
+#else
+#  include "dev_mail_config.example.h"
+#endif
 
 static char g_usersFile[256]  = USERS_FILE;
 static char g_outboxFile[256] = MAIL_OUTBOX_FILE;
@@ -44,7 +60,7 @@ const char *getOutboxFile(void) {
 }
 
 static void ensureUsersDir(void) {
-    system("if not exist data mkdir data 2>nul");
+    CreateDirectoryA("data", NULL);
 }
 
 static void cleanField(const char *src, char *dst, int maxLen) {
@@ -301,36 +317,26 @@ static void generateVerifyCode(char *buf, int bufLen) {
     snprintf(buf, bufLen, "%06d", code);
 }
 
-int hasSmtpConfig(void) {
-    char host[128], sender[MAX_EMAIL_LEN], pass[128];
-    int port = 0;
-    return loadSmtpConfig(host, sizeof(host), &port,
-                          sender, sizeof(sender), pass, sizeof(pass));
-}
-
-int saveSmtpConfig(const char *host, int port,
-                   const char *senderEmail, const char *appPassword) {
-    if (!host || !host[0] || !senderEmail || !senderEmail[0] ||
-        !appPassword || !appPassword[0] || port <= 0) {
-        return 0;
+static void stripSpaces(const char *src, char *dst, int maxLen) {
+    int j = 0;
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
     }
-    ensureUsersDir();
-    FILE *f = fopen(g_smtpFile, "w");
-    if (f == NULL) return 0;
-
-    char hClean[128], sClean[MAX_EMAIL_LEN], pClean[128];
-    cleanField(host,        hClean, sizeof(hClean));
-    cleanField(senderEmail, sClean, sizeof(sClean));
-    cleanField(appPassword, pClean, sizeof(pClean));
-
-    fprintf(f, "%s|%d|%s|%s\n", hClean, port, sClean, pClean);
-    fclose(f);
-    return 1;
+    for (int i = 0; src[i] != '\0' && j < maxLen - 1; i++) {
+        if (src[i] != ' ' && src[i] != '\t')
+            dst[j++] = src[i];
+    }
+    dst[j] = '\0';
 }
 
-int loadSmtpConfig(char *host, int hostLen, int *port,
-                   char *senderEmail, int emailLen,
-                   char *appPassword, int passLen) {
+static int isIsolatedTestMode(void) {
+    return (strcmp(g_smtpFile, SMTP_CONFIG_FILE) != 0);
+}
+
+static int loadSmtpFileConfig(char *host, int hostLen, int *port,
+                              char *senderEmail, int emailLen,
+                              char *appPassword, int passLen) {
     FILE *f = fopen(g_smtpFile, "r");
     if (f == NULL) return 0;
 
@@ -358,8 +364,7 @@ int loadSmtpConfig(char *host, int hostLen, int *port,
                 senderEmail[emailLen - 1] = '\0';
             }
             if (appPassword && passLen > 0) {
-                strncpy(appPassword, p3, passLen - 1);
-                appPassword[passLen - 1] = '\0';
+                stripSpaces(p3, appPassword, passLen);
             }
             if (line[0] && atoi(p1) > 0 && p2[0] && p3[0]) ok = 1;
         }
@@ -368,17 +373,179 @@ int loadSmtpConfig(char *host, int hostLen, int *port,
     return ok;
 }
 
-static void setEnvSafe(const char *name, const char *val) {
-    char buf[512];
-    snprintf(buf, sizeof(buf), "%s=%s", name, val ? val : "");
-    _putenv(buf);
+static int resolveDevSmtp(char *host, int hostLen, int *port,
+                          char *senderEmail, int emailLen,
+                          char *appPassword, int passLen) {
+    if (loadSmtpFileConfig(host, hostLen, port,
+                           senderEmail, emailLen, appPassword, passLen)) {
+        return 1;
+    }
+    if (isIsolatedTestMode()) return 0;
+
+    const char *envUser = getenv("SMARTSPEND_SMTP_USER");
+    const char *envPass = getenv("SMARTSPEND_SMTP_PASS");
+    const char *envHost = getenv("SMARTSPEND_SMTP_HOST");
+    const char *envPort = getenv("SMARTSPEND_SMTP_PORT");
+    if (envUser && envUser[0] && envPass && envPass[0]) {
+        strncpy(host, (envHost && envHost[0]) ? envHost : "smtp.gmail.com", hostLen - 1);
+        host[hostLen - 1] = '\0';
+        *port = (envPort && atoi(envPort) > 0) ? atoi(envPort) : 587;
+        strncpy(senderEmail, envUser, emailLen - 1);
+        senderEmail[emailLen - 1] = '\0';
+        stripSpaces(envPass, appPassword, passLen);
+        return 1;
+    }
+
+    if (DEV_SMTP_USER[0] != '\0' && DEV_SMTP_PASS[0] != '\0') {
+        strncpy(host, DEV_SMTP_HOST[0] ? DEV_SMTP_HOST : "smtp.gmail.com", hostLen - 1);
+        host[hostLen - 1] = '\0';
+        *port = (DEV_SMTP_PORT > 0) ? DEV_SMTP_PORT : 587;
+        strncpy(senderEmail, DEV_SMTP_USER, emailLen - 1);
+        senderEmail[emailLen - 1] = '\0';
+        stripSpaces(DEV_SMTP_PASS, appPassword, passLen);
+        return 1;
+    }
+    return 0;
 }
 
+static int resolveDevBrevo(char *apiKey, int keyLen,
+                           char *senderEmail, int emailLen,
+                           char *senderName, int nameLen) {
+    if (isIsolatedTestMode()) return 0;
+
+    const char *envKey  = getenv("SMARTSPEND_BREVO_KEY");
+    const char *envFrom = getenv("SMARTSPEND_SENDER_EMAIL");
+    if (envKey && envKey[0] && envFrom && envFrom[0]) {
+        strncpy(apiKey, envKey, keyLen - 1);
+        apiKey[keyLen - 1] = '\0';
+        strncpy(senderEmail, envFrom, emailLen - 1);
+        senderEmail[emailLen - 1] = '\0';
+        strncpy(senderName, "SmartSpend", nameLen - 1);
+        senderName[nameLen - 1] = '\0';
+        return 1;
+    }
+
+    if (DEV_BREVO_API_KEY[0] != '\0' && DEV_SENDER_EMAIL[0] != '\0') {
+        strncpy(apiKey, DEV_BREVO_API_KEY, keyLen - 1);
+        apiKey[keyLen - 1] = '\0';
+        strncpy(senderEmail, DEV_SENDER_EMAIL, emailLen - 1);
+        senderEmail[emailLen - 1] = '\0';
+        strncpy(senderName, DEV_SENDER_NAME[0] ? DEV_SENDER_NAME : "SmartSpend", nameLen - 1);
+        senderName[nameLen - 1] = '\0';
+        return 1;
+    }
+    return 0;
+}
+
+int hasSmtpConfig(void) {
+    char a[128], b[MAX_EMAIL_LEN], c[128];
+    int port = 0;
+    if (resolveDevBrevo(a, sizeof(a), b, sizeof(b), c, sizeof(c))) return 1;
+    if (resolveDevSmtp(a, sizeof(a), &port, b, sizeof(b), c, sizeof(c))) return 1;
+    return 0;
+}
+
+static void jsonEscape(const char *src, char *dst, int maxLen) {
+    int j = 0;
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    for (int i = 0; src[i] != '\0' && j < maxLen - 3; i++) {
+        char c = src[i];
+        if (c == '"' || c == '\\') {
+            dst[j++] = '\\';
+            dst[j++] = c;
+        } else if (c == '\n') {
+            dst[j++] = '\\';
+            dst[j++] = 'n';
+        } else if (c == '\r') {
+            continue;
+        } else {
+            dst[j++] = c;
+        }
+    }
+    dst[j] = '\0';
+}
+
+/* Pure C HTTPS email delivery via Brevo Transactional Email API (WinHTTP). */
+static int sendViaBrevo(const User *u, char *errNote, int errNoteLen) {
+    char apiKey[192], senderEmail[MAX_EMAIL_LEN], senderName[MAX_NAME_LEN];
+    if (!resolveDevBrevo(apiKey, sizeof(apiKey),
+                         senderEmail, sizeof(senderEmail),
+                         senderName, sizeof(senderName))) {
+        return 0;
+    }
+
+    char escName[128], escToName[128], escBody[512];
+    char rawBody[384];
+    snprintf(rawBody, sizeof(rawBody),
+             "Hello %s,\n\nYour SmartSpend verification code is: %s\n\n"
+             "Enter this 6-digit code in SmartSpend to verify @%s.",
+             u->displayName, u->verifyCode, u->username);
+
+    jsonEscape(senderName,     escName,   sizeof(escName));
+    jsonEscape(u->displayName, escToName, sizeof(escToName));
+    jsonEscape(rawBody,        escBody,   sizeof(escBody));
+
+    char json[1536];
+    snprintf(json, sizeof(json),
+             "{\"sender\":{\"name\":\"%s\",\"email\":\"%s\"},"
+             "\"to\":[{\"email\":\"%s\",\"name\":\"%s\"}],"
+             "\"subject\":\"SmartSpend - Verify Your Email\","
+             "\"textContent\":\"%s\"}",
+             escName, senderEmail, u->email, escToName, escBody);
+
+    wchar_t hdrs[384];
+    char hdrNarrow[384];
+    snprintf(hdrNarrow, sizeof(hdrNarrow),
+             "api-key: %s\r\nContent-Type: application/json\r\nAccept: application/json\r\n",
+             apiKey);
+    MultiByteToWideChar(CP_UTF8, 0, hdrNarrow, -1, hdrs, 384);
+
+    HINTERNET hSession = WinHttpOpen(L"SmartSpend/1.0",
+                                     WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                     WINHTTP_NO_PROXY_NAME,
+                                     WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return 0;
+
+    HINTERNET hConnect = WinHttpConnect(hSession, L"api.brevo.com",
+                                        INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET hRequest = hConnect ? WinHttpOpenRequest(
+        hConnect, L"POST", L"/v3/smtp/email", NULL,
+        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : NULL;
+
+    int ok = 0;
+    if (hRequest) {
+        DWORD jsonLen = (DWORD)strlen(json);
+        if (WinHttpSendRequest(hRequest, hdrs, (DWORD)-1L,
+                               json, jsonLen, jsonLen, 0) &&
+            WinHttpReceiveResponse(hRequest, NULL)) {
+            DWORD statusCode = 0, sz = sizeof(statusCode);
+            WinHttpQueryHeaders(hRequest,
+                                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX,
+                                &statusCode, &sz, WINHTTP_NO_HEADER_INDEX);
+            if (statusCode >= 200 && statusCode < 300) {
+                ok = 1;
+            } else if (errNote && errNoteLen > 0) {
+                snprintf(errNote, errNoteLen, "Brevo HTTP %lu", (unsigned long)statusCode);
+            }
+        }
+    }
+
+    if (hRequest) WinHttpCloseHandle(hRequest);
+    if (hConnect) WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return ok;
+}
+
+/* Silent SMTP delivery using Windows TLS without flashing a console window. */
 static int sendViaSmtp(const User *u, char *errNote, int errNoteLen) {
     char host[128], sender[MAX_EMAIL_LEN], pass[128];
     int port = 587;
     if (errNote && errNoteLen > 0) errNote[0] = '\0';
-    if (!loadSmtpConfig(host, sizeof(host), &port,
+    if (!resolveDevSmtp(host, sizeof(host), &port,
                         sender, sizeof(sender), pass, sizeof(pass))) {
         return 0;
     }
@@ -390,28 +557,54 @@ static int sendViaSmtp(const User *u, char *errNote, int errNoteLen) {
              "Enter this code in SmartSpend to activate your account (@%s).\n",
              u->displayName, u->verifyCode, u->username);
 
-    setEnvSafe("SS_SMTP_HOST", host);
-    setEnvSafe("SS_SMTP_PORT", portBuf);
-    setEnvSafe("SS_SMTP_USER", sender);
-    setEnvSafe("SS_SMTP_PASS", pass);
-    setEnvSafe("SS_MAIL_TO",   u->email);
-    setEnvSafe("SS_MAIL_BODY", body);
+    SetEnvironmentVariableA("SS_SMTP_HOST", host);
+    SetEnvironmentVariableA("SS_SMTP_PORT", portBuf);
+    SetEnvironmentVariableA("SS_SMTP_USER", sender);
+    SetEnvironmentVariableA("SS_SMTP_PASS", pass);
+    SetEnvironmentVariableA("SS_MAIL_TO",   u->email);
+    SetEnvironmentVariableA("SS_MAIL_BODY", body);
 
-    const char *errTmp = "data\\smtp_err.tmp";
-    const char *psCmd =
-        "powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
+    char cmdLine[1024];
+    snprintf(cmdLine, sizeof(cmdLine),
+        "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \""
         "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; "
         "$sec = ConvertTo-SecureString $env:SS_SMTP_PASS -AsPlainText -Force; "
         "$cred = New-Object System.Management.Automation.PSCredential($env:SS_SMTP_USER, $sec); "
-        "$mail = New-Object System.Net.Mail.MailMessage($env:SS_SMTP_USER, $env:SS_MAIL_TO, 'SmartSpend - Verify Your Email', $env:SS_MAIL_BODY); "
+        "$mail = New-Object System.Net.Mail.MailMessage($env:SS_SMTP_USER, $env:SS_MAIL_TO, "
+        "'SmartSpend - Verify Your Email', $env:SS_MAIL_BODY); "
         "$smtp = New-Object System.Net.Mail.SmtpClient($env:SS_SMTP_HOST, [int]$env:SS_SMTP_PORT); "
-        "$smtp.EnableSsl = $true; $smtp.Credentials = $cred; $smtp.Timeout = 12000; "
-        "$smtp.Send($mail)\" >nul 2>data\\smtp_err.tmp";
+        "$smtp.EnableSsl = $true; $smtp.Credentials = $cred; $smtp.Timeout = 15000; "
+        "try { $smtp.Send($mail); exit 0 } catch { Write-Error $_.Exception.Message; exit 1 }\"");
 
-    int rc = system(psCmd);
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    HANDLE hErrFile = CreateFileA("data\\smtp_err.tmp", GENERIC_WRITE,
+                                  FILE_SHARE_READ, &sa, CREATE_ALWAYS,
+                                  FILE_ATTRIBUTE_NORMAL, NULL);
 
-    if (rc != 0 && errNote && errNoteLen > 0) {
-        FILE *ef = fopen(errTmp, "r");
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof(si));
+    ZeroMemory(&pi, sizeof(pi));
+    si.cb = sizeof(si);
+    if (hErrFile != INVALID_HANDLE_VALUE) {
+        si.dwFlags    = STARTF_USESTDHANDLES;
+        si.hStdError  = hErrFile;
+        si.hStdOutput = hErrFile;
+    }
+
+    DWORD exitCode = 1;
+    if (CreateProcessA(NULL, cmdLine, NULL, NULL, TRUE,
+                       CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 20000);
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+
+    if (hErrFile != INVALID_HANDLE_VALUE) CloseHandle(hErrFile);
+
+    if (exitCode != 0 && errNote && errNoteLen > 0) {
+        FILE *ef = fopen("data\\smtp_err.tmp", "r");
         if (ef) {
             size_t n = fread(errNote, 1, errNoteLen - 1, ef);
             errNote[n] = '\0';
@@ -421,22 +614,26 @@ static int sendViaSmtp(const User *u, char *errNote, int errNoteLen) {
             }
         }
     }
-    remove(errTmp);
+    remove("data\\smtp_err.tmp");
 
-    /* Clear sensitive env vars immediately */
-    setEnvSafe("SS_SMTP_PASS", "");
-    setEnvSafe("SS_SMTP_USER", "");
-    setEnvSafe("SS_MAIL_BODY", "");
-    return (rc == 0) ? 1 : 0;
+    SetEnvironmentVariableA("SS_SMTP_PASS", NULL);
+    SetEnvironmentVariableA("SS_SMTP_USER", NULL);
+    SetEnvironmentVariableA("SS_MAIL_BODY", NULL);
+    return (exitCode == 0) ? 1 : 0;
 }
 
-static int sendVerificationMail(const User *u, int *outSentViaSmtp) {
+static int sendVerificationMail(const User *u, int *outSentReal) {
     ensureUsersDir();
-    if (outSentViaSmtp) *outSentViaSmtp = 0;
+    if (outSentReal) *outSentReal = 0;
 
-    char smtpErr[256] = {0};
-    int smtpOk = sendViaSmtp(u, smtpErr, sizeof(smtpErr));
-    if (outSentViaSmtp) *outSentViaSmtp = smtpOk;
+    char errNote[256] = {0};
+    int sentOk = sendViaBrevo(u, errNote, sizeof(errNote));
+    const char *method = "Brevo API";
+    if (!sentOk) {
+        sentOk = sendViaSmtp(u, errNote, sizeof(errNote));
+        method = "SMTP";
+    }
+    if (outSentReal) *outSentReal = sentOk;
 
     FILE *f = fopen(g_outboxFile, "a");
     if (f == NULL) return 0;
@@ -449,13 +646,13 @@ static int sendVerificationMail(const User *u, int *outSentViaSmtp) {
     fprintf(f, "Date:    %s\n", dtBuf);
     fprintf(f, "To:      %s <%s>\n", u->displayName, u->email);
     fprintf(f, "Subject: SmartSpend - Verify Your Email\n");
-    if (smtpOk) {
-        fprintf(f, "Status:  Sent via SMTP\n");
+    if (sentOk) {
+        fprintf(f, "Status:  Sent via %s\n", method);
     } else if (hasSmtpConfig()) {
-        fprintf(f, "Status:  SMTP failed (%s) - saved locally\n",
-                smtpErr[0] ? smtpErr : "connection/auth error");
+        fprintf(f, "Status:  Mail delivery failed (%s) - saved locally\n",
+                errNote[0] ? errNote : "connection/auth error");
     } else {
-        fprintf(f, "Status:  Saved to local outbox (SMTP not configured)\n");
+        fprintf(f, "Status:  Saved to local outbox (developer mail not configured)\n");
     }
     fprintf(f, "----------------------------------------------------\n");
     fprintf(f, "Hello %s,\n\n", u->displayName);

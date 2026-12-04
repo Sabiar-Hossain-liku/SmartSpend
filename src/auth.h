@@ -30,10 +30,5 @@ int  resendVerificationCode(const char *userOrEmail, int *outSentViaSmtp,
                             char *errMsg, int errLen);
 
 int  hasSmtpConfig(void);
-int  saveSmtpConfig(const char *host, int port,
-                    const char *senderEmail, const char *appPassword);
-int  loadSmtpConfig(char *host, int hostLen, int *port,
-                    char *senderEmail, int emailLen,
-                    char *appPassword, int passLen);
 
 #endif /* AUTH_H */

@@ -25,16 +25,15 @@ static void readLine(char *buf, int maxLen) {
 }
 
 static int promptVerifyEmailCli(User *outUser, const char *userOrEmail,
-                                int sentViaSmtp) {
+                                int sentViaMail) {
     char code[32];
     char err[128];
 
     printf("\n--- Verify Email Address ---\n");
-    if (sentViaSmtp) {
-        printf("A 6-digit verification code was emailed to you.\n");
+    if (sentViaMail) {
+        printf("A 6-digit verification code was sent to your email address.\n");
     } else {
         printf("Verification mail saved to: %s\n", getOutboxFile());
-        printf("(Configure option [4] SMTP Mail to send real emails.)\n");
     }
 
     while (1) {
@@ -45,10 +44,10 @@ static int promptVerifyEmailCli(User *outUser, const char *userOrEmail,
             return 0;
         }
         if (strcmp(code, "resend") == 0) {
-            int smtpOk = 0;
-            if (resendVerificationCode(userOrEmail, &smtpOk, err, sizeof(err))) {
+            int realOk = 0;
+            if (resendVerificationCode(userOrEmail, &realOk, err, sizeof(err))) {
                 printf("New verification code sent (%s).\n",
-                       smtpOk ? "emailed via SMTP" : getOutboxFile());
+                       realOk ? "check your email inbox" : getOutboxFile());
             } else {
                 printf("Resend failed: %s\n", err);
             }
@@ -63,30 +62,6 @@ static int promptVerifyEmailCli(User *outUser, const char *userOrEmail,
     }
 }
 
-static void configureSmtpCli(void) {
-    char host[128], portStr[16], sender[MAX_EMAIL_LEN], pass[128];
-    printf("\n--- Optional SMTP Mail Setup ---\n");
-    printf("SMTP Host [smtp.gmail.com]: ");
-    readLine(host, sizeof(host));
-    if (host[0] == '\0') strncpy(host, "smtp.gmail.com", sizeof(host) - 1);
-
-    printf("SMTP Port [587]: ");
-    readLine(portStr, sizeof(portStr));
-    int port = (portStr[0] != '\0') ? atoi(portStr) : 587;
-
-    printf("Sender Email: ");
-    readLine(sender, sizeof(sender));
-
-    printf("App Password: ");
-    readLine(pass, sizeof(pass));
-
-    if (saveSmtpConfig(host, port, sender, pass)) {
-        printf("SMTP settings saved to %s.\n", SMTP_CONFIG_FILE);
-    } else {
-        printf("Failed to save SMTP settings (check all fields).\n");
-    }
-}
-
 int runAuthCli(User *outUser) {
     char choiceStr[16];
 
@@ -97,11 +72,9 @@ int runAuthCli(User *outUser) {
         printf("  [1] Login (Username or Email)\n");
         printf("  [2] Register New Account (with Email Verify)\n");
         printf("  [3] Verify Pending Email Code\n");
-        printf("  [4] SMTP Mail Settings (%s)\n",
-               hasSmtpConfig() ? "Configured" : "Local Outbox");
         printf("  [0] Exit\n");
         printf("=====================================================\n");
-        printf("Enter your choice [0-4]: ");
+        printf("Enter your choice [0-3]: ");
         readLine(choiceStr, sizeof(choiceStr));
 
         if (choiceStr[0] == '0') {
@@ -124,7 +97,7 @@ int runAuthCli(User *outUser) {
             }
             if (status == -1) {
                 printf("%s\n", err);
-                if (promptVerifyEmailCli(outUser, loginId, 0))
+                if (promptVerifyEmailCli(outUser, loginId, hasSmtpConfig()))
                     return 1;
                 continue;
             }
@@ -167,12 +140,10 @@ int runAuthCli(User *outUser) {
             char loginId[MAX_EMAIL_LEN];
             printf("\nUsername or Email to verify: ");
             readLine(loginId, sizeof(loginId));
-            if (promptVerifyEmailCli(outUser, loginId, 0))
+            if (promptVerifyEmailCli(outUser, loginId, hasSmtpConfig()))
                 return 1;
-        } else if (choiceStr[0] == '4') {
-            configureSmtpCli();
         } else {
-            printf("Invalid choice. Please enter 0-4.\n");
+            printf("Invalid choice. Please enter 0-3.\n");
         }
     }
 }
