@@ -14,7 +14,7 @@
 
 ---
 
-## 📖 Overview
+## Overview
 
 **SmartSpend** is a high-performance personal expense and budget management application built for a University Software Development course by team **The Shield**.
 
@@ -22,7 +22,7 @@ The application is written in **pure C (C11)** and features a modern, responsive
 
 ---
 
-## 🖥️ Application Interface
+##  Application Interface
 
 <p align="center">
   <img src="assets/dashboard_preview.png" alt="SmartSpend GUI Dashboard Preview" width="100%" />
