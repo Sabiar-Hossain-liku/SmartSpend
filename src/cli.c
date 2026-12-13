@@ -247,7 +247,7 @@ static void exportDataCli(const TransactionList *txns, const BudgetList *budgets
     else       printf("Failed to write exports/transactions.csv\n");
 
     if (rptOk) printf("Audit report generated at exports/report.txt\n");
-    else       printf("✗ Failed to write exports/report.txt\n");
+    else       printf("Failed to write exports/report.txt\n");
 }
 
 void runCliMenu(TransactionList *list, BudgetList *budgets,
