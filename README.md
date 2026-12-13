@@ -117,17 +117,9 @@ SmartSpend/
 ├── data/            # Local transaction and budget files
 ├── exports/         # Generated CSV and text reports
 ├── src/
-│   ├── budget.c/.h
-│   ├── category.c/.h
-│   ├── chart.c/.h
-│   ├── cli.c/.h
-│   ├── common.c/.h
-│   ├── export.c/.h
-│   ├── gui.c/.h
-│   ├── insights.c/.h
-│   ├── main.c
-│   ├── storage.c/.h
-│   └── transaction.c/.h
+│   ├── core/        # Transactions, budgets, storage, insights, exports
+│   ├── ui/          # Windows GUI and charts
+│   └── cli/         # Command-line interface
 ├── tests/
 │   └── test_main.c
 ├── .gitignore
