@@ -1,6 +1,7 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -std=c11
-LIBS = -mwindows -lcomctl32 -lgdi32
+LIBS = -mwindows -lcomctl32 -lgdi32 -lcrypt32
+CORE_LIBS = -lcrypt32
 
 CORE_SRCS = src/common.c src/transaction.c src/category.c \
             src/insights.c src/budget.c src/storage.c src/export.c \
@@ -19,13 +20,13 @@ $(TARGET): $(GUI_SRCS)
 	$(CC) $(CFLAGS) $(GUI_SRCS) $(LIBS) -o $(TARGET)
 
 $(CLI_TARGET): $(CLI_SRCS)
-	$(CC) $(CFLAGS) $(CLI_SRCS) -o $(CLI_TARGET)
+	$(CC) $(CFLAGS) $(CLI_SRCS) $(CORE_LIBS) -o $(CLI_TARGET)
 
 test: $(TEST_TARGET)
 	./$(TEST_TARGET)
 
 $(TEST_TARGET): tests/test_main.c $(CORE_SRCS)
-	$(CC) $(CFLAGS) tests/test_main.c $(CORE_SRCS) -o $(TEST_TARGET)
+	$(CC) $(CFLAGS) tests/test_main.c $(CORE_SRCS) $(CORE_LIBS) -o $(TEST_TARGET)
 
 sample: $(TARGET)
 	./$(TARGET) --sample
