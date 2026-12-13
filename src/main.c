@@ -919,12 +919,12 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
         SendMessage(g_app.hFcCalcBtn, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
         /* Export Page Buttons */
-        g_app.hBtnExportCSV = CreateWindowEx(0,"BUTTON","📥 Export to CSV Spreadsheet",
+        g_app.hBtnExportCSV = CreateWindowEx(0,"BUTTON","Export to CSV Spreadsheet",
             WS_CHILD|BS_PUSHBUTTON, 0,0,240,38,
             g_app.hContent,(HMENU)IDC_BTN_EXPORTCSV,hInst,NULL);
         SendMessage(g_app.hBtnExportCSV, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
 
-        g_app.hBtnExportRpt = CreateWindowEx(0,"BUTTON","📄 Generate Full Audit Report",
+        g_app.hBtnExportRpt = CreateWindowEx(0,"BUTTON","Generate Full Audit Report",
             WS_CHILD|BS_PUSHBUTTON, 0,0,240,38,
             g_app.hContent,(HMENU)IDC_BTN_EXPORTRPT,hInst,NULL);
         SendMessage(g_app.hBtnExportRpt, WM_SETFONT, (WPARAM)g_app.hFontBold, TRUE);
