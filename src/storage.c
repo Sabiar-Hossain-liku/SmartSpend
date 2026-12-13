@@ -10,6 +10,13 @@
 #define HEADER_LEN 5
 #define MAX_FILE_SIZE (16 * 1024 * 1024)
 
+static char *duplicateString(const char *source) {
+    size_t length = strlen(source) + 1;
+    char *copy = (char *)malloc(length);
+    if (copy) memcpy(copy, source, length);
+    return copy;
+}
+
 static int ensureDataDir(void) {
     if (CreateDirectoryA("data", NULL)) return 1;
     return GetLastError() == ERROR_ALREADY_EXISTS;
@@ -62,8 +69,8 @@ static int writeEncrypted(const char *path, const char *plain, DWORD size) {
     input.cbData = size;
     if (!CryptProtectData(&input, L"SmartSpend finance data", NULL, NULL,
                           NULL, CRYPTPROTECT_UI_FORBIDDEN, &output)) return 0;
-    if (snprintf(temp, sizeof(temp), "%s.tmp", path) < 0 ||
-        strlen(temp) >= sizeof(temp)) {
+    int tempLength = snprintf(temp, sizeof(temp), "%s.tmp", path);
+    if (tempLength < 0 || (size_t)tempLength >= sizeof(temp)) {
         LocalFree(output.pbData); return 0;
     }
     f = fopen(temp, "wb");
@@ -81,7 +88,7 @@ static int writeEncrypted(const char *path, const char *plain, DWORD size) {
 }
 
 static int parseTransactions(TransactionList *list, const char *contents) {
-    char *copy = _strdup(contents), *line, *ctx = NULL;
+    char *copy = duplicateString(contents), *line;
     int maxId = 0;
     if (!copy) return 0;
     line = strtok_s(copy, "\n", &ctx);
