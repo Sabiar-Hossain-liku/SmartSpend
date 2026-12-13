@@ -4,13 +4,13 @@
 #include <assert.h>
 #include <time.h>
 
-#include "../src/common.h"
-#include "../src/transaction.h"
-#include "../src/category.h"
-#include "../src/insights.h"
-#include "../src/budget.h"
-#include "../src/storage.h"
-#include "../src/export.h"
+#include "../src/core/common.h"
+#include "../src/core/transaction.h"
+#include "../src/core/category.h"
+#include "../src/core/insights.h"
+#include "../src/core/budget.h"
+#include "../src/core/storage.h"
+#include "../src/core/export.h"
 
 static int g_tests_run = 0;
 static int g_tests_passed = 0;
