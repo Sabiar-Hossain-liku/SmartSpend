@@ -1,6 +1,8 @@
 #include "storage.h"
+#include "secure_storage.h"
 #include "transaction.h"
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +30,65 @@ static void ensureDataDir(void) {
     system("if not exist data mkdir data 2>nul");
 }
 
+static char *nextLine(char **cursor) {
+    if (cursor == NULL || *cursor == NULL) return NULL;
+
+    char *line = *cursor;
+    char *newline = strchr(line, '\n');
+    if (newline != NULL) {
+        *newline = '\0';
+        *cursor = newline + 1;
+    } else {
+        *cursor = NULL;
+    }
+
+    size_t length = strlen(line);
+    if (length > 0 && line[length - 1] == '\r')
+        line[length - 1] = '\0';
+    return line;
+}
+
+static int appendFormatted(char **buffer, size_t *length, size_t *capacity,
+                           const char *format, ...) {
+    va_list args, measureArgs;
+    va_start(args, format);
+    va_copy(measureArgs, args);
+    int formattedLength = vsnprintf(NULL, 0, format, measureArgs);
+    va_end(measureArgs);
+    if (formattedLength < 0) {
+        va_end(args);
+        return 0;
+    }
+
+    size_t needed = *length + (size_t)formattedLength + 1;
+    if (needed < *length) {
+        va_end(args);
+        return 0;
+    }
+    if (needed > *capacity) {
+        size_t newCapacity = *capacity ? *capacity : 256;
+        while (newCapacity < needed) {
+            if (newCapacity > (size_t)-1 / 2) {
+                newCapacity = needed;
+                break;
+            }
+            newCapacity *= 2;
+        }
+        char *expanded = (char *)realloc(*buffer, newCapacity);
+        if (expanded == NULL) {
+            va_end(args);
+            return 0;
+        }
+        *buffer = expanded;
+        *capacity = newCapacity;
+    }
+
+    vsnprintf(*buffer + *length, *capacity - *length, format, args);
+    va_end(args);
+    *length += (size_t)formattedLength;
+    return 1;
+}
+
 static void sanitizePipe(const char *src, char *dst, int maxLen) {
     int j = 0;
     if (src == NULL) {
@@ -44,13 +105,18 @@ static void sanitizePipe(const char *src, char *dst, int maxLen) {
 
 int loadTransactions(TransactionList *list) {
     setNextId(1);
-    FILE *f = fopen(g_txFile, "r");
-    if (f == NULL) return 0;
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_txFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
 
-    char line[640];
+    char *cursor = contents;
+    char *line;
     int maxId = 0;
 
-    while (fgets(line, sizeof(line), f)) {
+    while ((line = nextLine(&cursor)) != NULL) {
         int    id, isRecurring;
         double amount;
         long long dateLL;
@@ -97,33 +163,43 @@ int loadTransactions(TransactionList *list) {
         list->items[list->count - 1].id = id;
         if (id > maxId) maxId = id;
     }
-    fclose(f);
+    free(contents);
     setNextId(maxId + 1);
     return 1;
 }
 
 int saveTransactions(const TransactionList *list) {
     ensureDataDir();
-    FILE *f = fopen(g_txFile, "w");
-    if (f == NULL) return 0;
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
 
     for (int i = 0; i < list->count; i++) {
         const Transaction *t = &list->items[i];
-        fprintf(f, "%d,%lld,%.2f,%d,%s,%s\n",
-                t->id, (long long)t->date, t->amount, t->isRecurring,
-                t->category, t->description);
+        if (!appendFormatted(&contents, &contentsLen, &capacity,
+                             "%d,%lld,%.2f,%d,%s,%s\n",
+                             t->id, (long long)t->date, t->amount,
+                             t->isRecurring, t->category, t->description)) {
+            free(contents);
+            return 0;
+        }
     }
-    fclose(f);
-    return 1;
+    int status = writeSecureFile(g_txFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
 }
 
 int loadBudgets(BudgetList *list) {
     list->count = 0;
-    FILE *f = fopen(g_budgetFile, "r");
-    if (f == NULL) return 0;
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_budgetFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
 
-    char line[256];
-    while (fgets(line, sizeof(line), f) && list->count < MAX_CATEGORIES) {
+    char *cursor = contents;
+    char *line;
+    while ((line = nextLine(&cursor)) != NULL && list->count < MAX_CATEGORIES) {
         char   cat[MAX_CAT_LEN];
         double lim;
         if (sscanf(line, "%31[^,],%lf", cat, &lim) == 2) {
@@ -133,33 +209,40 @@ int loadBudgets(BudgetList *list) {
             list->count++;
         }
     }
-    fclose(f);
+    free(contents);
     return 1;
 }
 
 int saveBudgets(const BudgetList *list) {
     ensureDataDir();
-    FILE *f = fopen(g_budgetFile, "w");
-    if (f == NULL) return 0;
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
 
-    for (int i = 0; i < list->count; i++)
-        fprintf(f, "%s,%.2f\n", list->items[i].category, list->items[i].limit);
+    for (int i = 0; i < list->count; i++) {
+        if (!appendFormatted(&contents, &contentsLen, &capacity, "%s,%.2f\n",
+                             list->items[i].category, list->items[i].limit)) {
+            free(contents);
+            return 0;
+        }
+    }
 
-    fclose(f);
-    return 1;
+    int status = writeSecureFile(g_budgetFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
 }
 
 int loadHistory(HistoryList *hist) {
     if (hist == NULL) return 0;
-    FILE *f = fopen(g_historyFile, "r");
-    if (f == NULL) return 0;
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_historyFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
 
-    char line[768];
-    while (fgets(line, sizeof(line), f)) {
-        int len = (int)strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-            line[--len] = '\0';
-
+    char *cursor = contents;
+    char *line;
+    while ((line = nextLine(&cursor)) != NULL) {
         /* Split 8 pipe-delimited fields:
            txId|timestamp|action|amount|isRecurring|category|description|details */
         char *fields[8];
@@ -199,15 +282,15 @@ int loadHistory(HistoryList *hist) {
 
         hist->count++;
     }
-    fclose(f);
+    free(contents);
     return 1;
 }
 
 int saveHistory(const HistoryList *hist) {
     if (hist == NULL) return 0;
     ensureDataDir();
-    FILE *f = fopen(g_historyFile, "w");
-    if (f == NULL) return 0;
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
 
     for (int i = 0; i < hist->count; i++) {
         const HistoryEntry *e = &hist->items[i];
@@ -219,10 +302,15 @@ int saveHistory(const HistoryList *hist) {
         sanitizePipe(e->description, desc, sizeof(desc));
         sanitizePipe(e->details,     det,  sizeof(det));
 
-        fprintf(f, "%d|%lld|%s|%.2f|%d|%s|%s|%s\n",
-                e->txId, (long long)e->timestamp, act,
-                e->amount, e->isRecurring, cat, desc, det);
+        if (!appendFormatted(&contents, &contentsLen, &capacity,
+                             "%d|%lld|%s|%.2f|%d|%s|%s|%s\n",
+                             e->txId, (long long)e->timestamp, act,
+                             e->amount, e->isRecurring, cat, desc, det)) {
+            free(contents);
+            return 0;
+        }
     }
-    fclose(f);
-    return 1;
+    int status = writeSecureFile(g_historyFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
 }

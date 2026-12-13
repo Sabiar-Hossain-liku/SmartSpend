@@ -36,6 +36,7 @@
 #include "chart.h"
 #include "export.h"
 #include "cli.h"
+#include "secure_storage.h"
 
 #define CLS_MAIN    "SmartSpendMain"
 #define CLS_CONTENT "SmartSpendContent"
@@ -320,7 +321,7 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
         y += 28;
 
         hSubmit = CreateWindowEx(0, "BUTTON", "Sign In",
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
             148, y, 134, 34, hwnd, (HMENU)AUTH_SUBMIT, hInst, NULL);
         hExit = CreateWindowEx(0, "BUTTON", "Exit",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
@@ -343,6 +344,38 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
             SetTextColor(hdcStatic, CLR_RED);
             SetBkMode(hdcStatic, TRANSPARENT);
             return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        }
+        break;
+    }
+
+    case WM_DRAWITEM: {
+        DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lParam;
+        if (dis->CtlID == AUTH_SUBMIT) {
+            int isPressed = (dis->itemState & ODS_SELECTED) != 0;
+            int isHot = (dis->itemState & ODS_HOTLIGHT) != 0;
+            COLORREF fill = isPressed ? CLR_ACCENT_HOV : CLR_ACCENT;
+            RECT button = dis->rcItem;
+
+            if (isHot && !isPressed)
+                fill = RGB(99, 91, 232);
+            drawRoundRect(dis->hDC, button.left + 1, button.top + 1,
+                          button.right - button.left - 2,
+                          button.bottom - button.top - 2, 7, fill, fill);
+
+            char text[64];
+            GetWindowText(dis->hwndItem, text, sizeof(text));
+            SetBkMode(dis->hDC, TRANSPARENT);
+            SetTextColor(dis->hDC, CLR_WHITE);
+            HFONT hOldFont = (HFONT)SelectObject(dis->hDC, g_app.hFontBold);
+            DrawText(dis->hDC, text, -1, &button,
+                     DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            SelectObject(dis->hDC, hOldFont);
+
+            if (dis->itemState & ODS_FOCUS) {
+                InflateRect(&button, -5, -5);
+                DrawFocusRect(dis->hDC, &button);
+            }
+            return TRUE;
         }
         break;
     }
@@ -1717,7 +1750,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
             ShowWindow(hwnd, SW_HIDE);
 
             memset(&g_authData, 0, sizeof(g_authData));
-            showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+            showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 375);
             if (g_authData.authenticated) {
                 loadUserWorkspace(&g_authData.user);
                 g_app.currentPage = PAGE_DASHBOARD;
@@ -1756,6 +1789,9 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     INITCOMMONCONTROLSEX icc = {sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&icc);
+
+    if (!migrateDataDirectory())
+        return 1;
 
     /* Sample Data Commandline Mode */
     if (strstr(lpCmd, "--sample") != NULL) {
@@ -1857,7 +1893,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
 
     /* Authenticate User before launching Main Window */
     memset(&g_authData, 0, sizeof(g_authData));
-    showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 345);
+    showModal(NULL, AuthWndProc, "SmartSpend — Sign In", 405, 375);
     if (!g_authData.authenticated) {
         cleanupFonts();
         return 0;

@@ -50,7 +50,14 @@ The application is written in **pure C (C11)** and features a modern, responsive
 | **📈 Linear Regression Forecast** | Predictive algorithms analyze past 6 months of spending to forecast the upcoming month. |
 | **💡 "What-If" Simulator** | Interactive tool calculating projected 1-year financial savings if specific categories are trimmed (e.g. *"Cutting Food by 20% saves Tk 7,152/yr"*). |
 | **🔄 Automated Recurring Expenses** | Recurring subscriptions, rent, and utility bills automatically populate on month change without duplicates. |
-| **📁 File Persistence & Exports** | Robust file persistence (`.dat`), CSV spreadsheet export, and formatted plain-text financial audit reports. |
+| **🔒 Encrypted Local Storage** | Account records, transactions, budgets, and history are protected at rest with Windows DPAPI. |
+| **📁 File Persistence & Exports** | CSV spreadsheet exports and formatted plain-text financial audit reports remain readable. |
+
+### Data protection
+
+SmartSpend encrypts its account database and saved transaction, budget, and history files with Windows DPAPI. The protected files can only be decrypted under the same Windows account that created them. Existing plaintext `.dat` files are encrypted automatically when SmartSpend next reads them. Keep a backup under that Windows account; moving the files to another Windows account or PC will not make them decryptable.
+
+CSV and report exports are intentionally left unencrypted so they can be opened in spreadsheet and text applications. Treat those exported files as sensitive.
 
 ---
 
@@ -143,8 +150,8 @@ smartspend/
 │   ├── features_preview.png
 │   └── team_contributions.png
 ├── data/                    # Local persistent storage (git-ignored)
-│   ├── transactions.dat
-│   └── budgets.dat
+│   ├── users.dat            # DPAPI-protected account records
+│   └── u_<username>_*.dat   # DPAPI-protected per-user data
 ├── exports/                 # Generated CSV and report exports (git-ignored)
 │   ├── transactions.csv
 │   └── report.txt

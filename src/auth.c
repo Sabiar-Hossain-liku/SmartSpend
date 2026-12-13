@@ -1,4 +1,5 @@
 #include "auth.h"
+#include "secure_storage.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,33 +112,63 @@ static int parseUserLine(const char *line, User *u) {
 
 int userExists(const char *username) {
     if (username == NULL || username[0] == '\0') return 0;
-    FILE *f = fopen(g_usersFile, "r");
-    if (f == NULL) return 0;
+    char *contents;
+    size_t length;
+    int status = readSecureFile(g_usersFile, &contents, &length);
+    (void)length;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
 
-    char line[512];
+    char *cursor = contents;
     User u;
     int found = 0;
-    while (fgets(line, sizeof(line), f)) {
+    while (cursor != NULL && *cursor != '\0') {
+        char *line = cursor;
+        char *newline = strchr(cursor, '\n');
+        if (newline != NULL) {
+            *newline = '\0';
+            cursor = newline + 1;
+        } else {
+            cursor = NULL;
+        }
+        size_t lineLen = strlen(line);
+        if (lineLen > 0 && line[lineLen - 1] == '\r')
+            line[lineLen - 1] = '\0';
         if (parseUserLine(line, &u) && strcmp(u.username, username) == 0) {
             found = 1;
             break;
         }
     }
-    fclose(f);
+    free(contents);
     return found;
 }
 
 int countUsers(void) {
-    FILE *f = fopen(g_usersFile, "r");
-    if (f == NULL) return 0;
+    char *contents;
+    size_t length;
+    int status = readSecureFile(g_usersFile, &contents, &length);
+    (void)length;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
 
-    char line[512];
+    char *cursor = contents;
     User u;
     int count = 0;
-    while (fgets(line, sizeof(line), f)) {
+    while (cursor != NULL && *cursor != '\0') {
+        char *line = cursor;
+        char *newline = strchr(cursor, '\n');
+        if (newline != NULL) {
+            *newline = '\0';
+            cursor = newline + 1;
+        } else {
+            cursor = NULL;
+        }
+        size_t lineLen = strlen(line);
+        if (lineLen > 0 && line[lineLen - 1] == '\r')
+            line[lineLen - 1] = '\0';
         if (parseUserLine(line, &u)) count++;
     }
-    fclose(f);
+    free(contents);
     return count;
 }
 
@@ -159,17 +190,33 @@ int registerUser(const char *username, const char *displayName,
         setErr(errMsg, errLen, "Password must be at least 4 characters.");
         return 0;
     }
-    if (userExists(username)) {
-        setErr(errMsg, errLen, "That username is already registered.");
+    char *contents;
+    size_t contentsLen;
+    int readStatus = readSecureFile(g_usersFile, &contents, &contentsLen);
+    if (readStatus == SECURE_FILE_ERROR) {
+        setErr(errMsg, errLen, "Could not read the protected account data.");
         return 0;
+    }
+    if (readStatus == SECURE_FILE_MISSING) {
+        contents = (char *)calloc(1, 1);
+        contentsLen = 0;
+        if (contents == NULL) {
+            setErr(errMsg, errLen, "Could not allocate account data.");
+            return 0;
+        }
+    } else {
+        int exists = userExists(username);
+        if (exists != 0) {
+            free(contents);
+            if (exists < 0)
+                setErr(errMsg, errLen, "Could not read the protected account data.");
+            else
+                setErr(errMsg, errLen, "That username is already registered.");
+            return 0;
+        }
     }
 
     ensureUsersDir();
-    FILE *f = fopen(g_usersFile, "a");
-    if (f == NULL) {
-        setErr(errMsg, errLen, "Could not open users file for writing.");
-        return 0;
-    }
 
     char cleanName[MAX_NAME_LEN];
     const char *rawName = (displayName && displayName[0]) ? displayName : username;
@@ -179,8 +226,29 @@ int registerUser(const char *username, const char *displayName,
     hashPassword(username, password, hash, sizeof(hash));
 
     time_t now = time(NULL);
-    fprintf(f, "%s|%s|%s|%lld\n", username, hash, cleanName, (long long)now);
-    fclose(f);
+    char record[512];
+    int recordLen = snprintf(record, sizeof(record), "%s|%s|%s|%lld\n",
+                             username, hash, cleanName, (long long)now);
+    if (recordLen < 0 || (size_t)recordLen >= sizeof(record)) {
+        free(contents);
+        setErr(errMsg, errLen, "Could not format account data.");
+        return 0;
+    }
+
+    char *expanded = (char *)realloc(contents, contentsLen + (size_t)recordLen + 1);
+    if (expanded == NULL) {
+        free(contents);
+        setErr(errMsg, errLen, "Could not allocate account data.");
+        return 0;
+    }
+    memcpy(expanded + contentsLen, record, (size_t)recordLen + 1);
+    int writeStatus = writeSecureFile(g_usersFile, expanded,
+                                      contentsLen + (size_t)recordLen);
+    free(expanded);
+    if (writeStatus != SECURE_FILE_OK) {
+        setErr(errMsg, errLen, "Could not encrypt or save account data.");
+        return 0;
+    }
 
     setErr(errMsg, errLen, "");
     return 1;
@@ -194,19 +262,37 @@ int loginUser(const char *username, const char *password,
         return 0;
     }
 
-    FILE *f = fopen(g_usersFile, "r");
-    if (f == NULL) {
+    char *contents;
+    size_t length;
+    int status = readSecureFile(g_usersFile, &contents, &length);
+    (void)length;
+    if (status == SECURE_FILE_MISSING) {
         setErr(errMsg, errLen, "No registered accounts yet. Please register first.");
+        return 0;
+    }
+    if (status != SECURE_FILE_OK) {
+        setErr(errMsg, errLen, "Could not read the protected account data.");
         return 0;
     }
 
     char hash[MAX_HASH_LEN];
     hashPassword(username, password, hash, sizeof(hash));
 
-    char line[512];
+    char *cursor = contents;
     User u;
     int matched = 0;
-    while (fgets(line, sizeof(line), f)) {
+    while (cursor != NULL && *cursor != '\0') {
+        char *line = cursor;
+        char *newline = strchr(cursor, '\n');
+        if (newline != NULL) {
+            *newline = '\0';
+            cursor = newline + 1;
+        } else {
+            cursor = NULL;
+        }
+        size_t lineLen = strlen(line);
+        if (lineLen > 0 && line[lineLen - 1] == '\r')
+            line[lineLen - 1] = '\0';
         if (parseUserLine(line, &u) &&
             strcmp(u.username, username) == 0 &&
             strcmp(u.passwordHash, hash) == 0) {
@@ -215,7 +301,7 @@ int loginUser(const char *username, const char *password,
             break;
         }
     }
-    fclose(f);
+    free(contents);
 
     if (!matched) {
         setErr(errMsg, errLen, "Invalid username or password.");

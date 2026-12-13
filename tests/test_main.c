@@ -6,6 +6,7 @@
 
 #include "../src/common.h"
 #include "../src/auth.h"
+#include "../src/secure_storage.h"
 #include "../src/transaction.h"
 #include "../src/category.h"
 #include "../src/insights.h"
@@ -24,6 +25,62 @@ static int g_tests_passed = 0;
     g_tests_passed++; \
     printf("PASS\n"); \
 } while(0)
+
+static int fileContainsText(const char *path, const char *text) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) return 0;
+    fseek(file, 0, SEEK_END);
+    long fileLen = ftell(file);
+    if (fileLen < 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return 0;
+    }
+
+    size_t textLen = strlen(text);
+    unsigned char *contents = (unsigned char *)malloc((size_t)fileLen);
+    if (contents == NULL && fileLen > 0) {
+        fclose(file);
+        return 0;
+    }
+    size_t readLen = fread(contents, 1, (size_t)fileLen, file);
+    fclose(file);
+    int found = 0;
+    for (size_t i = 0; i + textLen <= readLen; i++) {
+        if (memcmp(contents + i, text, textLen) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    free(contents);
+    return found;
+}
+
+void test_secure_storage_and_legacy_migration(void) {
+    const char *path = "tests_output/test_secure_migration.dat";
+    system("if not exist tests_output mkdir tests_output 2>nul");
+    remove(path);
+
+    FILE *legacy = fopen(path, "wb");
+    assert(legacy != NULL);
+    const char *legacyData = "legacy transaction data\n";
+    assert(fwrite(legacyData, 1, strlen(legacyData), legacy) == strlen(legacyData));
+    fclose(legacy);
+
+    char *contents;
+    size_t length;
+    assert(readSecureFile(path, &contents, &length) == SECURE_FILE_OK);
+    assert(length == strlen(legacyData));
+    assert(strcmp(contents, legacyData) == 0);
+    free(contents);
+    assert(fileContainsText(path, legacyData) == 0);
+
+    assert(writeSecureFile(path, "new protected data", 18) == SECURE_FILE_OK);
+    assert(readSecureFile(path, &contents, &length) == SECURE_FILE_OK);
+    assert(length == 18);
+    assert(strcmp(contents, "new protected data") == 0);
+    free(contents);
+    remove(path);
+}
 
 void test_common_date_utils(void) {
     char buf[32];
@@ -181,9 +238,12 @@ void test_export_operations(void) {
     system("if not exist tests_output mkdir tests_output 2>nul");
     int csvOk = exportCSV(&txns, "tests_output/test.csv");
     assert(csvOk == 1);
+    assert(fileContainsText("tests_output/test.csv", "ID,Date") == 1);
 
     int rptOk = exportReport(&txns, &budgets, "tests_output/test_report.txt");
     assert(rptOk == 1);
+    assert(fileContainsText("tests_output/test_report.txt",
+                            "SmartSpend Financial Report") == 1);
 
     freeList(&txns);
 }
@@ -205,6 +265,7 @@ void test_auth_registration_and_login(void) {
 
     /* Valid registration */
     assert(registerUser("liku", "Sabiar Liku", "secret123", err, sizeof(err)) == 1);
+    assert(fileContainsText("tests_output/test_users.dat", "Sabiar Liku") == 0);
     assert(userExists("liku") == 1);
     assert(countUsers() == 1);
 
@@ -253,6 +314,7 @@ void test_entry_history_and_persistence(void) {
     /* Test save & reload per-user history */
     setStorageUser("testuser_hist");
     assert(saveHistory(&hist) == 1);
+    assert(fileContainsText("data/u_testuser_hist_history.dat", "Lunch") == 0);
 
     HistoryList reloaded;
     initHistory(&reloaded);
@@ -275,6 +337,7 @@ int main(void) {
     RUN_TEST(test_insights_and_whatif);
     RUN_TEST(test_budget_operations);
     RUN_TEST(test_export_operations);
+    RUN_TEST(test_secure_storage_and_legacy_migration);
     RUN_TEST(test_auth_registration_and_login);
     RUN_TEST(test_entry_history_and_persistence);
 

@@ -18,10 +18,14 @@
 #include "history.h"
 #include "export.h"
 #include "cli.h"
+#include "secure_storage.h"
 
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;
+
+    if (!migrateDataDirectory())
+        return 1;
 
     while (1) {
         User currentUser;
