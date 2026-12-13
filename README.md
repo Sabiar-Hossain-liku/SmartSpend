@@ -34,7 +34,7 @@ The desktop interface includes:
 | Forecast | Uses recent monthly spending data to estimate the next month's total. |
 | What-if calculator | Estimates yearly savings when spending in a category is reduced. |
 | Recurring expenses | Adds recurring transactions for a new month while avoiding duplicates. |
-| Data storage | Saves transactions and budgets locally. |
+| Data storage | Encrypts local transaction and budget files using Windows DPAPI. |
 | Exports | Exports transactions to CSV and generates a text report. |
 
 ## Team
