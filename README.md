@@ -1,6 +1,6 @@
 # SmartSpend
 
-SmartSpend is a personal finance tracker built in C11 for Windows. It includes a native Win32 desktop interface and a command-line mode. The application stores transactions and budgets locally, and can export transaction data and reports.
+SmartSpend is a personal finance tracker built in C11 for Windows. It includes a native Win32 desktop interface and a command-line mode. The application stores transactions and budgets locally with Windows DPAPI encryption, and can export transaction data and reports.
 
 ## Interface
 
@@ -137,3 +137,10 @@ SmartSpend/
 ## Code style
 
 The project uses C11, four-space indentation, and compiler warnings through `-Wall -Wextra`. Core functionality is split into separate modules for transactions, budgets, categories, storage, exports, and spending insights.
+
+
+## Data security
+
+SmartSpend encrypts local transaction and budget files at rest using the Windows Data Protection API (DPAPI). Windows protects the data using the current Windows user profile. The app decrypts the records when loading and encrypts them again when saving. Existing plaintext transaction and budget files are upgraded when successfully loaded.
+
+CSV and text exports remain readable and are not encrypted. Keep exported files private and delete copies when no longer needed. DPAPI does not protect against someone using the same unlocked Windows account, malware running as that user, or a compromised device. This is a local student project, not an audited banking system. Do not store bank passwords or card PINs. See [SECURITY.md](SECURITY.md) for details and a demonstration guide.
