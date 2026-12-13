@@ -81,7 +81,7 @@ static void addTransactionCli(TransactionList *list, char categories[][MAX_CAT_L
     if (addTransaction(list, desc, catStr, amount, now, isRecurring)) {
         addCategory(categories, catCount, catStr);
         saveTransactions(list);
-        printf("✓ Transaction added successfully! (ID: %d)\n", list->items[list->count - 1].id);
+        printf("Transaction added successfully. (ID: %d)\n", list->items[list->count - 1].id);
     } else {
         printf("Failed to add transaction (memory error).\n");
     }
@@ -106,7 +106,7 @@ static void deleteTransactionCli(TransactionList *list) {
     if (conf[0] == 'y' || conf[0] == 'Y') {
         deleteTransaction(list, id);
         saveTransactions(list);
-        printf("✓ Transaction %d deleted.\n", id);
+        printf("Transaction %d deleted.\n", id);
     } else {
         printf("Deletion canceled.\n");
     }
@@ -171,7 +171,7 @@ static void setBudgetCli(BudgetList *budgets, char categories[][MAX_CAT_LEN], in
 
     setBudget(budgets, catStr, limit);
     saveBudgets(budgets);
-    printf("✓ Budget limit of Tk %.2f set for '%s'.\n", limit, catStr);
+    printf("Budget limit of Tk %.2f set for '%s'.\n", limit, catStr);
 }
 
 static void showInsightsCli(const TransactionList *list) {
@@ -204,9 +204,9 @@ static void showForecastCli(const TransactionList *list) {
     double nextMonth = forecastNextMonth(list);
     printf("\n--- Expenditure Forecasting (Linear Regression) ---\n");
     printf("Based on your past 6-month spending slope:\n");
-    printf("  • Projected Spending Next Month:  Tk %.2f\n", nextMonth);
-    printf("  • 3-Month Estimated Outflow:      Tk %.2f\n", nextMonth * 3.0);
-    printf("  • Projected 12-Month Run-Rate:    Tk %.2f\n", nextMonth * 12.0);
+    printf("  Projected Spending Next Month:  Tk %.2f\n", nextMonth);
+    printf("  3-Month Estimated Outflow:      Tk %.2f\n", nextMonth * 3.0);
+    printf("  Projected 12-Month Run-Rate:    Tk %.2f\n", nextMonth * 12.0);
 }
 
 static void runWhatIfSimulatorCli(const TransactionList *list, char categories[][MAX_CAT_LEN], int count) {
@@ -232,8 +232,8 @@ static void runWhatIfSimulatorCli(const TransactionList *list, char categories[]
 
     printf("\n=======================================================\n");
     printf(" SCENARIO: Cut '%s' spending by %.0f%%\n", catStr, cut);
-    printf(" • Monthly Cash Saved:  + Tk %.2f / month\n", monthlySavings);
-    printf(" • Annual Cash Retained: + Tk %.2f / year\n", annualSavings);
+    printf(" Monthly Cash Saved:  + Tk %.2f / month\n", monthlySavings);
+    printf(" Annual Cash Retained: + Tk %.2f / year\n", annualSavings);
     printf("=======================================================\n");
 }
 
@@ -243,10 +243,10 @@ static void exportDataCli(const TransactionList *txns, const BudgetList *budgets
     int rptOk = exportReport(txns, budgets, "exports/report.txt");
 
     printf("\n--- Exporting Financial Data ---\n");
-    if (csvOk) printf("✓ Transactions exported to exports/transactions.csv\n");
-    else       printf("✗ Failed to write exports/transactions.csv\n");
+    if (csvOk) printf("Transactions exported to exports/transactions.csv\n");
+    else       printf("Failed to write exports/transactions.csv\n");
 
-    if (rptOk) printf("✓ Audit report generated at exports/report.txt\n");
+    if (rptOk) printf("Audit report generated at exports/report.txt\n");
     else       printf("✗ Failed to write exports/report.txt\n");
 }
 
