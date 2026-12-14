@@ -1,13 +1,14 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -std=c11 -Isrc/core -Isrc/ui -Isrc/cli
-LIBS = -mwindows -lcomctl32 -lgdi32 -lcrypt32
-CORE_LIBS = -lcrypt32
+LIBS = -mwindows -lcomctl32 -lgdi32 -lcrypt32 -luser32
+CORE_LIBS = -lcrypt32 -luser32
 
-CORE_SRCS = src/core/common.c src/core/transaction.c src/core/category.c \
-            src/core/insights.c src/core/budget.c src/core/storage.c \
-            src/core/export.c
+CORE_SRCS = src/core/common.c src/core/auth.c src/core/transaction.c \
+            src/core/category.c src/core/insights.c src/core/budget.c \
+            src/core/storage.c src/core/history.c src/core/export.c \
+            src/core/secure_storage.c
 
-GUI_SRCS = src/ui/main.c src/ui/gui.c src/ui/chart.c $(CORE_SRCS)
+GUI_SRCS = src/ui/main.c src/ui/gui.c src/ui/chart.c src/cli/cli.c $(CORE_SRCS)
 CLI_SRCS = src/cli/cli_main.c src/cli/cli.c $(CORE_SRCS)
 
 TARGET = smartspend.exe

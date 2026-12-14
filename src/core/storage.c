@@ -1,227 +1,316 @@
 #include "storage.h"
+#include "secure_storage.h"
 #include "transaction.h"
-#include <windows.h>
-#include <wincrypt.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define ENCRYPTED_HEADER "SSDP1"
-#define HEADER_LEN 5
-#define MAX_FILE_SIZE (16 * 1024 * 1024)
+static char g_txFile[256]      = DATA_FILE;
+static char g_budgetFile[256]  = BUDGET_FILE;
+static char g_historyFile[256] = HISTORY_FILE;
 
-static char *duplicateString(const char *source) {
-    size_t length = strlen(source) + 1;
-    char *copy = (char *)malloc(length);
-    if (copy) memcpy(copy, source, length);
-    return copy;
-}
-
-static int ensureDataDir(void) {
-    if (CreateDirectoryA("data", NULL)) return 1;
-    return GetLastError() == ERROR_ALREADY_EXISTS;
-}
-
-static int readBytes(const char *path, BYTE **data, DWORD *size) {
-    FILE *f = fopen(path, "rb");
-    long n;
-    if (!f) return 0;
-    if (fseek(f, 0, SEEK_END) || (n = ftell(f)) < 0 ||
-        n > MAX_FILE_SIZE || fseek(f, 0, SEEK_SET)) {
-        fclose(f); return 0;
+void setStorageUser(const char *username) {
+    if (username != NULL && username[0] != '\0') {
+        snprintf(g_txFile,      sizeof(g_txFile),      "data/u_%s_transactions.dat", username);
+        snprintf(g_budgetFile,  sizeof(g_budgetFile),  "data/u_%s_budgets.dat",      username);
+        snprintf(g_historyFile, sizeof(g_historyFile), "data/u_%s_history.dat",      username);
+    } else {
+        strncpy(g_txFile,      DATA_FILE,    sizeof(g_txFile) - 1);
+        strncpy(g_budgetFile,  BUDGET_FILE,  sizeof(g_budgetFile) - 1);
+        strncpy(g_historyFile, HISTORY_FILE, sizeof(g_historyFile) - 1);
+        g_txFile[sizeof(g_txFile) - 1]           = '\0';
+        g_budgetFile[sizeof(g_budgetFile) - 1]   = '\0';
+        g_historyFile[sizeof(g_historyFile) - 1] = '\0';
     }
-    *data = (BYTE *)malloc((size_t)n + 1);
-    if (!*data) { fclose(f); return 0; }
-    if (fread(*data, 1, (size_t)n, f) != (size_t)n) {
-        free(*data); *data = NULL; fclose(f); return 0;
-    }
-    (*data)[n] = 0;
-    *size = (DWORD)n;
-    fclose(f);
-    return 1;
 }
 
-static int decryptBytes(const BYTE *raw, DWORD rawSize,
-                        BYTE **plain, DWORD *plainSize) {
-    DATA_BLOB input, output;
-    if (rawSize <= HEADER_LEN ||
-        memcmp(raw, ENCRYPTED_HEADER, HEADER_LEN) != 0) return 0;
-    input.pbData = (BYTE *)(raw + HEADER_LEN);
-    input.cbData = rawSize - HEADER_LEN;
-    if (!CryptUnprotectData(&input, NULL, NULL, NULL, NULL,
-                            CRYPTPROTECT_UI_FORBIDDEN, &output)) return 0;
-    *plain = (BYTE *)malloc((size_t)output.cbData + 1);
-    if (!*plain) { LocalFree(output.pbData); return 0; }
-    memcpy(*plain, output.pbData, output.cbData);
-    (*plain)[output.cbData] = 0;
-    *plainSize = output.cbData;
-    LocalFree(output.pbData);
-    return 1;
+static void ensureDataDir(void) {
+    /* Create data/ silently if it does not exist */
+    system("if not exist data mkdir data 2>nul");
 }
 
-static int writeEncrypted(const char *path, const char *plain, DWORD size) {
-    DATA_BLOB input, output;
-    char temp[MAX_PATH];
-    FILE *f;
-    int ok = 0;
-    if (!ensureDataDir()) return 0;
-    input.pbData = (BYTE *)plain;
-    input.cbData = size;
-    if (!CryptProtectData(&input, L"SmartSpend finance data", NULL, NULL,
-                          NULL, CRYPTPROTECT_UI_FORBIDDEN, &output)) return 0;
-    int tempLength = snprintf(temp, sizeof(temp), "%s.tmp", path);
-    if (tempLength < 0 || (size_t)tempLength >= sizeof(temp)) {
-        LocalFree(output.pbData); return 0;
+static char *nextLine(char **cursor) {
+    if (cursor == NULL || *cursor == NULL) return NULL;
+
+    char *line = *cursor;
+    char *newline = strchr(line, '\n');
+    if (newline != NULL) {
+        *newline = '\0';
+        *cursor = newline + 1;
+    } else {
+        *cursor = NULL;
     }
-    f = fopen(temp, "wb");
-    if (f) {
-        ok = fwrite(ENCRYPTED_HEADER, 1, HEADER_LEN, f) == HEADER_LEN &&
-             fwrite(output.pbData, 1, output.cbData, f) == output.cbData;
-        if (fclose(f) != 0) ok = 0;
-    }
-    if (ok)
-        ok = MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING |
-                                     MOVEFILE_WRITE_THROUGH);
-    if (!ok) DeleteFileA(temp);
-    LocalFree(output.pbData);
-    return ok;
+
+    size_t length = strlen(line);
+    if (length > 0 && line[length - 1] == '\r')
+        line[length - 1] = '\0';
+    return line;
 }
 
-static int parseTransactions(TransactionList *list, const char *contents) {
-    char *copy = duplicateString(contents), *line;
-    int maxId = 0;
-    if (!copy) return 0;
-    line = strtok_s(copy, "\n", &ctx);
-    while (line) {
-        int id, recurring, commas = 0;
-        double amount;
-        long long date;
-        char desc[MAX_DESC_LEN] = {0}, cat[MAX_CAT_LEN] = {0};
-        char *catStart = NULL, *descStart = NULL, *p;
-        if (sscanf(line, "%d,%lld,%lf,%d,", &id, &date, &amount,
-                   &recurring) == 4) {
-            for (p = line; *p; ++p) if (*p == ',') {
-                ++commas;
-                if (commas == 4) catStart = p + 1;
-                if (commas == 5) { descStart = p + 1; break; }
+static int appendFormatted(char **buffer, size_t *length, size_t *capacity,
+                           const char *format, ...) {
+    va_list args, measureArgs;
+    va_start(args, format);
+    va_copy(measureArgs, args);
+    int formattedLength = vsnprintf(NULL, 0, format, measureArgs);
+    va_end(measureArgs);
+    if (formattedLength < 0) {
+        va_end(args);
+        return 0;
+    }
+
+    size_t needed = *length + (size_t)formattedLength + 1;
+    if (needed < *length) {
+        va_end(args);
+        return 0;
+    }
+    if (needed > *capacity) {
+        size_t newCapacity = *capacity ? *capacity : 256;
+        while (newCapacity < needed) {
+            if (newCapacity > (size_t)-1 / 2) {
+                newCapacity = needed;
+                break;
             }
-            if (catStart && id > 0 && amount >= 0.0) {
-                if (descStart) {
-                    size_t len = (size_t)(descStart - catStart - 1);
-                    if (len >= MAX_CAT_LEN) len = MAX_CAT_LEN - 1;
-                    memcpy(cat, catStart, len);
-                    strncpy(desc, descStart, MAX_DESC_LEN - 1);
-                    desc[strcspn(desc, "\r")] = 0;
-                } else {
-                    strncpy(cat, catStart, MAX_CAT_LEN - 1);
-                    cat[strcspn(cat, "\r")] = 0;
-                }
-                if (addTransaction(list, desc, cat, amount,
-                                   (time_t)date, recurring)) {
-                    list->items[list->count - 1].id = id;
-                    if (id > maxId) maxId = id;
-                }
+            newCapacity *= 2;
+        }
+        char *expanded = (char *)realloc(*buffer, newCapacity);
+        if (expanded == NULL) {
+            va_end(args);
+            return 0;
+        }
+        *buffer = expanded;
+        *capacity = newCapacity;
+    }
+
+    vsnprintf(*buffer + *length, *capacity - *length, format, args);
+    va_end(args);
+    *length += (size_t)formattedLength;
+    return 1;
+}
+
+static void sanitizePipe(const char *src, char *dst, int maxLen) {
+    int j = 0;
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    for (int i = 0; src[i] != '\0' && j < maxLen - 1; i++) {
+        char c = src[i];
+        if (c == '|' || c == '\n' || c == '\r') c = ' ';
+        dst[j++] = c;
+    }
+    dst[j] = '\0';
+}
+
+int loadTransactions(TransactionList *list) {
+    setNextId(1);
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_txFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
+
+    char *cursor = contents;
+    char *line;
+    int maxId = 0;
+
+    while ((line = nextLine(&cursor)) != NULL) {
+        int    id, isRecurring;
+        double amount;
+        long long dateLL;
+        char desc[MAX_DESC_LEN] = {0};
+        char cat[MAX_CAT_LEN]   = {0};
+
+        /* Format: id,dateLL,amount,isRecurring,category,description */
+        if (sscanf(line, "%d,%lld,%lf,%d,", &id, &dateLL, &amount, &isRecurring) != 4)
+            continue;
+
+        /* Find the 4th and 5th comma to split category and description */
+        int commas = 0, catStart = -1, descStart = -1;
+        for (int i = 0; line[i] != '\0'; i++) {
+            if (line[i] == ',') {
+                commas++;
+                if (commas == 4) catStart = i + 1;
+                if (commas == 5) { descStart = i + 1; break; }
             }
         }
-        line = strtok_s(NULL, "\n", &ctx);
+        if (catStart < 0) continue;
+
+        if (descStart >= 0) {
+            int catLen = descStart - catStart - 1;
+            if (catLen >= MAX_CAT_LEN) catLen = MAX_CAT_LEN - 1;
+            strncpy(cat, line + catStart, catLen);
+            cat[catLen] = '\0';
+
+            char *dp  = line + descStart;
+            int   dLen = (int)strlen(dp);
+            while (dLen > 0 && (dp[dLen-1] == '\n' || dp[dLen-1] == '\r')) dLen--;
+            if (dLen >= MAX_DESC_LEN) dLen = MAX_DESC_LEN - 1;
+            strncpy(desc, dp, dLen);
+            desc[dLen] = '\0';
+        } else {
+            char *cp  = line + catStart;
+            int   cLen = (int)strlen(cp);
+            while (cLen > 0 && (cp[cLen-1] == '\n' || cp[cLen-1] == '\r')) cLen--;
+            if (cLen >= MAX_CAT_LEN) cLen = MAX_CAT_LEN - 1;
+            strncpy(cat, cp, cLen);
+            cat[cLen] = '\0';
+        }
+
+        addTransaction(list, desc, cat, amount, (time_t)dateLL, isRecurring);
+        list->items[list->count - 1].id = id;
+        if (id > maxId) maxId = id;
     }
-    free(copy);
+    free(contents);
     setNextId(maxId + 1);
     return 1;
 }
 
-static int parseBudgets(BudgetList *list, const char *contents) {
-    char *copy = _strdup(contents), *line, *ctx = NULL;
-    if (!copy) return 0;
-    list->count = 0;
-    line = strtok_s(copy, "\n", &ctx);
-    while (line && list->count < MAX_CATEGORIES) {
-        char cat[MAX_CAT_LEN] = {0};
-        double limit;
-        if (sscanf(line, "%31[^,],%lf", cat, &limit) == 2 && limit >= 0.0) {
-            strncpy(list->items[list->count].category, cat, MAX_CAT_LEN - 1);
-            list->items[list->count].category[MAX_CAT_LEN - 1] = 0;
-            list->items[list->count].limit = limit;
-            ++list->count;
-        }
-        line = strtok_s(NULL, "\n", &ctx);
-    }
-    free(copy);
-    return 1;
-}
-
-int loadTransactions(TransactionList *list) {
-    BYTE *raw = NULL, *plain = NULL;
-    DWORD rawSize = 0, plainSize = 0;
-    int encrypted, ok;
-    if (!readBytes(DATA_FILE, &raw, &rawSize)) return 0;
-    encrypted = rawSize >= HEADER_LEN &&
-                memcmp(raw, ENCRYPTED_HEADER, HEADER_LEN) == 0;
-    if (encrypted) {
-        ok = decryptBytes(raw, rawSize, &plain, &plainSize);
-        free(raw);
-        if (!ok) return 0;
-    } else { plain = raw; plainSize = rawSize; }
-    ok = parseTransactions(list, (char *)plain);
-    free(plain);
-    if (ok && !encrypted) ok = saveTransactions(list);
-    (void)plainSize;
-    return ok;
-}
-
 int saveTransactions(const TransactionList *list) {
-    size_t cap = (size_t)list->count * 320 + 1, used = 0;
-    char *buf = (char *)malloc(cap);
-    int i, ok;
-    if (!buf) return 0;
-    buf[0] = 0;
-    for (i = 0; i < list->count; ++i) {
+    ensureDataDir();
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
+
+    for (int i = 0; i < list->count; i++) {
         const Transaction *t = &list->items[i];
-        int n = snprintf(buf + used, cap - used, "%d,%lld,%.2f,%d,%s,%s\n",
-                         t->id, (long long)t->date, t->amount,
-                         t->isRecurring, t->category, t->description);
-        if (n < 0 || (size_t)n >= cap - used) { free(buf); return 0; }
-        used += (size_t)n;
+        if (!appendFormatted(&contents, &contentsLen, &capacity,
+                             "%d,%lld,%.2f,%d,%s,%s\n",
+                             t->id, (long long)t->date, t->amount,
+                             t->isRecurring, t->category, t->description)) {
+            free(contents);
+            return 0;
+        }
     }
-    ok = writeEncrypted(DATA_FILE, buf, (DWORD)used);
-    free(buf);
-    return ok;
+    int status = writeSecureFile(g_txFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
 }
 
 int loadBudgets(BudgetList *list) {
-    BYTE *raw = NULL, *plain = NULL;
-    DWORD rawSize = 0, plainSize = 0;
-    int encrypted, ok;
-    if (!readBytes(BUDGET_FILE, &raw, &rawSize)) {
-        list->count = 0; return 0;
+    list->count = 0;
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_budgetFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
+
+    char *cursor = contents;
+    char *line;
+    while ((line = nextLine(&cursor)) != NULL && list->count < MAX_CATEGORIES) {
+        char   cat[MAX_CAT_LEN];
+        double lim;
+        if (sscanf(line, "%31[^,],%lf", cat, &lim) == 2) {
+            strncpy(list->items[list->count].category, cat, MAX_CAT_LEN - 1);
+            list->items[list->count].category[MAX_CAT_LEN - 1] = '\0';
+            list->items[list->count].limit = lim;
+            list->count++;
+        }
     }
-    encrypted = rawSize >= HEADER_LEN &&
-                memcmp(raw, ENCRYPTED_HEADER, HEADER_LEN) == 0;
-    if (encrypted) {
-        ok = decryptBytes(raw, rawSize, &plain, &plainSize);
-        free(raw);
-        if (!ok) return 0;
-    } else { plain = raw; plainSize = rawSize; }
-    ok = parseBudgets(list, (char *)plain);
-    free(plain);
-    if (ok && !encrypted) ok = saveBudgets(list);
-    (void)plainSize;
-    return ok;
+    free(contents);
+    return 1;
 }
 
 int saveBudgets(const BudgetList *list) {
-    size_t cap = (size_t)list->count * 64 + 1, used = 0;
-    char *buf = (char *)malloc(cap);
-    int i, ok;
-    if (!buf) return 0;
-    buf[0] = 0;
-    for (i = 0; i < list->count; ++i) {
-        int n = snprintf(buf + used, cap - used, "%s,%.2f\n",
-                         list->items[i].category, list->items[i].limit);
-        if (n < 0 || (size_t)n >= cap - used) { free(buf); return 0; }
-        used += (size_t)n;
+    ensureDataDir();
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
+
+    for (int i = 0; i < list->count; i++) {
+        if (!appendFormatted(&contents, &contentsLen, &capacity, "%s,%.2f\n",
+                             list->items[i].category, list->items[i].limit)) {
+            free(contents);
+            return 0;
+        }
     }
-    ok = writeEncrypted(BUDGET_FILE, buf, (DWORD)used);
-    free(buf);
-    return ok;
+
+    int status = writeSecureFile(g_budgetFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
+}
+
+int loadHistory(HistoryList *hist) {
+    if (hist == NULL) return 0;
+    char *contents;
+    size_t contentsLen;
+    int status = readSecureFile(g_historyFile, &contents, &contentsLen);
+    (void)contentsLen;
+    if (status != SECURE_FILE_OK)
+        return status == SECURE_FILE_MISSING ? 0 : -1;
+
+    char *cursor = contents;
+    char *line;
+    while ((line = nextLine(&cursor)) != NULL) {
+        /* Split 8 pipe-delimited fields:
+           txId|timestamp|action|amount|isRecurring|category|description|details */
+        char *fields[8];
+        int count = 0;
+        char *cur = line;
+        fields[count++] = cur;
+        while (count < 8) {
+            char *sep = strchr(cur, '|');
+            if (!sep) break;
+            *sep = '\0';
+            cur = sep + 1;
+            fields[count++] = cur;
+        }
+        if (count < 8) continue;
+
+        if (hist->count >= hist->capacity) {
+            int newCap = (hist->capacity > 0) ? hist->capacity * 2 : INITIAL_CAP;
+            HistoryEntry *tmp = realloc(hist->items, newCap * sizeof(HistoryEntry));
+            if (tmp == NULL) break;
+            hist->items    = tmp;
+            hist->capacity = newCap;
+        }
+
+        HistoryEntry *e = &hist->items[hist->count];
+        e->txId        = atoi(fields[0]);
+        e->timestamp   = (time_t)atoll(fields[1]);
+        strncpy(e->action, fields[2], MAX_ACTION_LEN - 1);
+        e->action[MAX_ACTION_LEN - 1] = '\0';
+        e->amount      = atof(fields[3]);
+        e->isRecurring = atoi(fields[4]);
+        strncpy(e->category, fields[5], MAX_CAT_LEN - 1);
+        e->category[MAX_CAT_LEN - 1] = '\0';
+        strncpy(e->description, fields[6], MAX_DESC_LEN - 1);
+        e->description[MAX_DESC_LEN - 1] = '\0';
+        strncpy(e->details, fields[7], MAX_DETAIL_LEN - 1);
+        e->details[MAX_DETAIL_LEN - 1] = '\0';
+
+        hist->count++;
+    }
+    free(contents);
+    return 1;
+}
+
+int saveHistory(const HistoryList *hist) {
+    if (hist == NULL) return 0;
+    ensureDataDir();
+    char *contents = NULL;
+    size_t contentsLen = 0, capacity = 0;
+
+    for (int i = 0; i < hist->count; i++) {
+        const HistoryEntry *e = &hist->items[i];
+        char act[MAX_ACTION_LEN], cat[MAX_CAT_LEN];
+        char desc[MAX_DESC_LEN], det[MAX_DETAIL_LEN];
+
+        sanitizePipe(e->action,      act,  sizeof(act));
+        sanitizePipe(e->category,    cat,  sizeof(cat));
+        sanitizePipe(e->description, desc, sizeof(desc));
+        sanitizePipe(e->details,     det,  sizeof(det));
+
+        if (!appendFormatted(&contents, &contentsLen, &capacity,
+                             "%d|%lld|%s|%.2f|%d|%s|%s|%s\n",
+                             e->txId, (long long)e->timestamp, act,
+                             e->amount, e->isRecurring, cat, desc, det)) {
+            free(contents);
+            return 0;
+        }
+    }
+    int status = writeSecureFile(g_historyFile, contents, contentsLen);
+    free(contents);
+    return status == SECURE_FILE_OK;
 }
