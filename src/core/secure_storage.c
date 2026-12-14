@@ -10,6 +10,7 @@
 static const BYTE FILE_MAGIC[] = {'S', 'S', 'D', 'P', 'A', 'P', 'I', '1'};
 static const BYTE LEGACY_MAGIC[] = {'S', 'S', 'D', 'P', '1'};
 
+/* Display a one-time Windows error dialog if protected storage fails. */
 static void showStorageError(const char *path) {
     static int alreadyShown;
     if (alreadyShown) return;
@@ -25,6 +26,7 @@ static void showStorageError(const char *path) {
                 MB_OK | MB_ICONERROR);
 }
 
+/* Encrypt data with Windows DPAPI and atomically write it to path. */
 int writeSecureFile(const char *path, const char *data, size_t length) {
     if (path == NULL || (data == NULL && length > 0) || length > MAXDWORD) {
         if (path != NULL) showStorageError(path);
@@ -78,6 +80,7 @@ int writeSecureFile(const char *path, const char *data, size_t length) {
     return ok ? SECURE_FILE_OK : SECURE_FILE_ERROR;
 }
 
+/* Decrypt a DPAPI ciphertext blob into a newly allocated null-terminated buffer. */
 static int decryptBlob(const BYTE *cipher, DWORD cipherLen,
                        const char *path, char **data, size_t *length) {
     DATA_BLOB encrypted;
@@ -104,6 +107,7 @@ static int decryptBlob(const BYTE *cipher, DWORD cipherLen,
     return 1;
 }
 
+/* Read and decrypt a DPAPI file, migrating legacy or plaintext files if needed. */
 int readSecureFile(const char *path, char **data, size_t *length) {
     if (path == NULL || data == NULL || length == NULL)
         return SECURE_FILE_ERROR;
@@ -179,6 +183,7 @@ int readSecureFile(const char *path, char **data, size_t *length) {
     return SECURE_FILE_OK;
 }
 
+/* Scan data\*.dat and upgrade any unencrypted or legacy files in place. */
 int migrateDataDirectory(void) {
     WIN32_FIND_DATAA entry;
     HANDLE search = FindFirstFileA("data\\*.dat", &entry);

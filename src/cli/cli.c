@@ -14,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 
+/* Read a single line from stdin and strip trailing newline/carriage-return characters. */
 static void readLine(char *buf, int maxLen) {
     if (fgets(buf, maxLen, stdin) == NULL) {
         buf[0] = '\0';
@@ -25,6 +26,7 @@ static void readLine(char *buf, int maxLen) {
     }
 }
 
+/* Return 1 if two strings match case-insensitively. */
 static int equalsIgnoreCase(const char *a, const char *b) {
     while (*a && *b) {
         if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
@@ -43,14 +45,17 @@ static int isBackInput(const char *s, int allowZero) {
     return 0;
 }
 
+/* Print a notice when returning to the authentication menu. */
 static void promptBackToAuth(void) {
     printf("Returning to authentication menu.\n");
 }
 
+/* Print a notice when cancelling an action and returning to the main menu. */
 static void promptBackToMain(void) {
     printf("Action cancelled. Returning to main menu.\n");
 }
 
+/* Prompt the user to log in, register a new account, or exit the CLI. */
 int runAuthCli(User *outUser) {
     char choiceStr[16];
 
@@ -124,6 +129,7 @@ int runAuthCli(User *outUser) {
     }
 }
 
+/* Print all recorded transactions in a formatted table. */
 static void showTransactionsCli(const TransactionList *list) {
     printf("\n--- All Transactions (%d entries) ---\n", list->count);
     if (list->count == 0) {
@@ -145,6 +151,7 @@ static void showTransactionsCli(const TransactionList *list) {
     }
 }
 
+/* Interactively prompt for a new transaction, save it, and log history. */
 static void addTransactionCli(TransactionList *list, HistoryList *history,
                               char categories[][MAX_CAT_LEN], int *catCount) {
     char desc[MAX_DESC_LEN];
@@ -203,6 +210,7 @@ static void addTransactionCli(TransactionList *list, HistoryList *history,
     }
 }
 
+/* Interactively edit an existing transaction by ID and log the changes. */
 static void editTransactionCli(TransactionList *list, HistoryList *history,
                                char categories[][MAX_CAT_LEN], int *catCount) {
     char idStr[32];
@@ -264,6 +272,7 @@ static void editTransactionCli(TransactionList *list, HistoryList *history,
     }
 }
 
+/* Prompt for a transaction ID, confirm deletion, and log the removal. */
 static void deleteTransactionCli(TransactionList *list, HistoryList *history) {
     char idStr[32];
     printf("\n--- Delete Transaction (enter 'b' or 0 to go back) ---\n");
@@ -296,6 +305,7 @@ static void deleteTransactionCli(TransactionList *list, HistoryList *history) {
     }
 }
 
+/* Display the audit history log, optionally filtered to one transaction ID. */
 static void showHistoryCli(const HistoryList *history) {
     char idStr[32];
     printf("\n--- Entry Change History ---\n");
@@ -325,6 +335,7 @@ static void showHistoryCli(const HistoryList *history) {
     }
 }
 
+/* Display monthly spending vs. budget limits with ASCII progress bars. */
 static void showBudgetStatusCli(const TransactionList *txns, const BudgetList *budgets) {
     printf("\n--- Monthly Budget Status ---\n");
     if (budgets->count == 0) {
@@ -362,6 +373,7 @@ static void showBudgetStatusCli(const TransactionList *txns, const BudgetList *b
     }
 }
 
+/* Prompt for a category and monthly spending limit, then save the budget. */
 static void setBudgetCli(BudgetList *budgets, char categories[][MAX_CAT_LEN], int count) {
     char catStr[MAX_CAT_LEN];
     char limStr[32];
@@ -393,6 +405,7 @@ static void setBudgetCli(BudgetList *budgets, char categories[][MAX_CAT_LEN], in
     printf("Budget limit of Tk %.2f set for '%s'.\n", limit, catStr);
 }
 
+/* Print total spending, monthly spending, top category, and yearly breakdown. */
 static void showInsightsCli(const TransactionList *list) {
     printf("\n--- Financial Insights & Analytics ---\n");
     printf("Total Lifetime Spending:    Tk %.2f\n", totalSpent(list));
@@ -419,6 +432,7 @@ static void showInsightsCli(const TransactionList *list) {
     }
 }
 
+/* Display next-month, 3-month, and 12-month spending forecasts. */
 static void showForecastCli(const TransactionList *list) {
     double nextMonth = forecastNextMonth(list);
     printf("\n--- Expenditure Forecasting (Linear Regression) ---\n");
@@ -428,6 +442,7 @@ static void showForecastCli(const TransactionList *list) {
     printf("  - Projected 12-Month Run-Rate:    Tk %.2f\n", nextMonth * 12.0);
 }
 
+/* Estimate monthly and annual savings for a user-chosen category and cut %. */
 static void runWhatIfSimulatorCli(const TransactionList *list, char categories[][MAX_CAT_LEN], int count) {
     char catStr[MAX_CAT_LEN];
     char cutStr[32];
@@ -462,6 +477,7 @@ static void runWhatIfSimulatorCli(const TransactionList *list, char categories[]
     printf("=======================================================\n");
 }
 
+/* Export transactions to exports/transactions.csv and a summary to exports/report.txt. */
 static void exportDataCli(const TransactionList *txns, const BudgetList *budgets) {
     system("if not exist exports mkdir exports 2>nul");
     int csvOk = exportCSV(txns, "exports/transactions.csv");
@@ -475,6 +491,7 @@ static void exportDataCli(const TransactionList *txns, const BudgetList *budgets
     else       printf("Failed to write exports/report.txt\n");
 }
 
+/* Run the main CLI menu loop; returns 1 on logout (re-login) or 0 on exit. */
 int runCliMenu(const User *user, TransactionList *list, BudgetList *budgets,
                HistoryList *history, char categories[][MAX_CAT_LEN],
                int *catCount) {

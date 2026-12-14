@@ -2,6 +2,7 @@
 #include "insights.h"
 #include <string.h>
 
+/* Set or update the monthly spending limit for a category. */
 int setBudget(BudgetList *budgets, const char *category, double limit) {
     for (int i = 0; i < budgets->count; i++) {
         if (strcmp(budgets->items[i].category, category) == 0) {
@@ -17,6 +18,7 @@ int setBudget(BudgetList *budgets, const char *category, double limit) {
     return 1;
 }
 
+/* Return the configured monthly budget limit for a category, or 0.0 if unset. */
 double getBudgetLimit(const BudgetList *budgets, const char *category) {
     for (int i = 0; i < budgets->count; i++) {
         if (strcmp(budgets->items[i].category, category) == 0)
@@ -25,6 +27,7 @@ double getBudgetLimit(const BudgetList *budgets, const char *category) {
     return 0.0;
 }
 
+/* Return 1 if current-month spending in category exceeds its budget limit. */
 int isOverBudget(const BudgetList *budgets, const TransactionList *txns,
                  const char *category) {
     double limit = getBudgetLimit(budgets, category);

@@ -4,16 +4,19 @@
 
 static int nextId = 1;
 
+/* Set the ID counter used when assigning IDs to newly added transactions. */
 void setNextId(int n) {
     nextId = n;
 }
 
+/* Allocate initial storage for a transaction list. */
 void initList(TransactionList *list) {
     list->items    = malloc(INITIAL_CAP * sizeof(Transaction));
     list->count    = 0;
     list->capacity = (list->items != NULL) ? INITIAL_CAP : 0;
 }
 
+/* Free a transaction list's buffer and reset its fields. */
 void freeList(TransactionList *list) {
     free(list->items);
     list->items    = NULL;
@@ -21,6 +24,7 @@ void freeList(TransactionList *list) {
     list->capacity = 0;
 }
 
+/* Append a new transaction to the list, growing capacity if needed. */
 int addTransaction(TransactionList *list, const char *desc, const char *cat,
                    double amount, time_t date, int isRecurring) {
     if (list->count >= list->capacity) {
@@ -47,6 +51,7 @@ int addTransaction(TransactionList *list, const char *desc, const char *cat,
     return 1;
 }
 
+/* Update the fields of an existing transaction by ID; returns 1 if found. */
 int updateTransaction(TransactionList *list, int id, const char *desc,
                       const char *cat, double amount, time_t date,
                       int isRecurring) {
@@ -65,6 +70,7 @@ int updateTransaction(TransactionList *list, int id, const char *desc,
     return 1;
 }
 
+/* Remove a transaction by ID and shift remaining items; returns 1 if found. */
 int deleteTransaction(TransactionList *list, int id) {
     for (int i = 0; i < list->count; i++) {
         if (list->items[i].id == id) {
@@ -77,6 +83,7 @@ int deleteTransaction(TransactionList *list, int id) {
     return 0;
 }
 
+/* Return a pointer to the transaction with the given ID, or NULL if not found. */
 Transaction *findTransaction(TransactionList *list, int id) {
     for (int i = 0; i < list->count; i++) {
         if (list->items[i].id == id)

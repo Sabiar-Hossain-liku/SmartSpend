@@ -10,6 +10,7 @@ static char g_txFile[256]      = DATA_FILE;
 static char g_budgetFile[256]  = BUDGET_FILE;
 static char g_historyFile[256] = HISTORY_FILE;
 
+/* Set active data file paths scoped to the given username (or default). */
 void setStorageUser(const char *username) {
     if (username != NULL && username[0] != '\0') {
         snprintf(g_txFile,      sizeof(g_txFile),      "data/u_%s_transactions.dat", username);
@@ -25,11 +26,13 @@ void setStorageUser(const char *username) {
     }
 }
 
+/* Create the data/ directory if it does not already exist. */
 static void ensureDataDir(void) {
     /* Create data/ silently if it does not exist */
     system("if not exist data mkdir data 2>nul");
 }
 
+/* Return the next newline-delimited line from *cursor and advance *cursor. */
 static char *nextLine(char **cursor) {
     if (cursor == NULL || *cursor == NULL) return NULL;
 
@@ -48,6 +51,7 @@ static char *nextLine(char **cursor) {
     return line;
 }
 
+/* Append a printf-formatted string to a dynamically growing heap buffer. */
 static int appendFormatted(char **buffer, size_t *length, size_t *capacity,
                            const char *format, ...) {
     va_list args, measureArgs;
@@ -89,6 +93,7 @@ static int appendFormatted(char **buffer, size_t *length, size_t *capacity,
     return 1;
 }
 
+/* Copy a string while replacing pipe and newline characters with spaces. */
 static void sanitizePipe(const char *src, char *dst, int maxLen) {
     int j = 0;
     if (src == NULL) {
@@ -103,6 +108,7 @@ static void sanitizePipe(const char *src, char *dst, int maxLen) {
     dst[j] = '\0';
 }
 
+/* Load and decrypt the active user's transactions from storage. */
 int loadTransactions(TransactionList *list) {
     setNextId(1);
     char *contents;
@@ -168,6 +174,7 @@ int loadTransactions(TransactionList *list) {
     return 1;
 }
 
+/* Serialize and encrypt the active user's transactions to storage. */
 int saveTransactions(const TransactionList *list) {
     ensureDataDir();
     char *contents = NULL;
@@ -188,6 +195,7 @@ int saveTransactions(const TransactionList *list) {
     return status == SECURE_FILE_OK;
 }
 
+/* Load and decrypt the active user's category budgets from storage. */
 int loadBudgets(BudgetList *list) {
     list->count = 0;
     char *contents;
@@ -213,6 +221,7 @@ int loadBudgets(BudgetList *list) {
     return 1;
 }
 
+/* Serialize and encrypt the active user's category budgets to storage. */
 int saveBudgets(const BudgetList *list) {
     ensureDataDir();
     char *contents = NULL;
@@ -231,6 +240,7 @@ int saveBudgets(const BudgetList *list) {
     return status == SECURE_FILE_OK;
 }
 
+/* Load and decrypt the active user's entry change history from storage. */
 int loadHistory(HistoryList *hist) {
     if (hist == NULL) return 0;
     char *contents;
@@ -286,6 +296,7 @@ int loadHistory(HistoryList *hist) {
     return 1;
 }
 
+/* Serialize and encrypt the active user's entry change history to storage. */
 int saveHistory(const HistoryList *hist) {
     if (hist == NULL) return 0;
     ensureDataDir();

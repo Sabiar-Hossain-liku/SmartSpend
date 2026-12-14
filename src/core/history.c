@@ -4,12 +4,14 @@
 #include <string.h>
 #include <math.h>
 
+/* Allocate initial storage for a transaction history list. */
 void initHistory(HistoryList *hist) {
     hist->items    = malloc(INITIAL_CAP * sizeof(HistoryEntry));
     hist->count    = 0;
     hist->capacity = (hist->items != NULL) ? INITIAL_CAP : 0;
 }
 
+/* Free a history list's buffer and reset its counters. */
 void freeHistory(HistoryList *hist) {
     free(hist->items);
     hist->items    = NULL;
@@ -17,6 +19,7 @@ void freeHistory(HistoryList *hist) {
     hist->capacity = 0;
 }
 
+/* Append an audit history entry for a transaction action. */
 int recordHistory(HistoryList *hist, int txId, const char *action,
                   const Transaction *tx, const char *details) {
     if (hist == NULL) return 0;
@@ -57,6 +60,7 @@ int recordHistory(HistoryList *hist, int txId, const char *action,
     return 1;
 }
 
+/* Append a change description segment separated by "; " to buf. */
 static void appendDetail(char *buf, int maxLen, const char *part) {
     int cur = (int)strlen(buf);
     if (cur > 0 && cur < maxLen - 3) {
@@ -114,6 +118,7 @@ int recordEditHistory(HistoryList *hist, const Transaction *before,
     return recordHistory(hist, after->id, "EDITED", after, details);
 }
 
+/* Return up to maxOut history entries matching txId. */
 int getEntryHistory(const HistoryList *hist, int txId,
                     HistoryEntry *out, int maxOut) {
     if (hist == NULL || out == NULL || maxOut <= 0) return 0;

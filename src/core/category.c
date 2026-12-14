@@ -7,6 +7,7 @@ static const char *defaultCats[] = {
     "Shopping", "Personal", "Other"
 };
 
+/* Populate the categories array with the default category list. */
 void initCategories(char categories[][MAX_CAT_LEN], int *count) {
     *count = 0;
     int n = (int)(sizeof(defaultCats) / sizeof(defaultCats[0]));
@@ -16,6 +17,7 @@ void initCategories(char categories[][MAX_CAT_LEN], int *count) {
     }
 }
 
+/* Add a category name if it is not already present and space remains. */
 int addCategory(char categories[][MAX_CAT_LEN], int *count, const char *name) {
     if (*count >= MAX_CATEGORIES) return 0;
     if (findCategory(categories, *count, name) >= 0) return 1;
@@ -24,6 +26,7 @@ int addCategory(char categories[][MAX_CAT_LEN], int *count, const char *name) {
     return 1;
 }
 
+/* Return the index of category name in the array, or -1 if not found. */
 int findCategory(const char categories[][MAX_CAT_LEN], int count, const char *name) {
     for (int i = 0; i < count; i++) {
         if (strcmp(categories[i], name) == 0) return i;

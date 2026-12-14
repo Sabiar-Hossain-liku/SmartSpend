@@ -7,6 +7,7 @@
 
 AppState g_app;
 
+/* Create a Segoe UI GDI font with the requested pixel height and weight. */
 HFONT makeFont(int size, int bold) {
     return CreateFont(
         -size, 0, 0, 0,
@@ -19,6 +20,7 @@ HFONT makeFont(int size, int bold) {
     );
 }
 
+/* Initialize all shared GDI fonts stored in g_app. */
 void initFonts(void) {
     g_app.hFontSmall   = makeFont(11, 0);
     g_app.hFontRegular = makeFont(13, 0);
@@ -28,6 +30,7 @@ void initFonts(void) {
     g_app.hFontStat    = makeFont(24, 1);
 }
 
+/* Delete all shared GDI fonts created by initFonts. */
 void cleanupFonts(void) {
     if (g_app.hFontSmall)   DeleteObject(g_app.hFontSmall);
     if (g_app.hFontRegular) DeleteObject(g_app.hFontRegular);
@@ -37,6 +40,7 @@ void cleanupFonts(void) {
     if (g_app.hFontStat)    DeleteObject(g_app.hFontStat);
 }
 
+/* Draw a rounded rectangle filled and outlined with the given colors. */
 void drawRoundRect(HDC hdc, int x, int y, int w, int h, int r,
                    COLORREF fill, COLORREF border) {
     HBRUSH hBrush = CreateSolidBrush(fill);
@@ -55,6 +59,7 @@ void drawRoundRect(HDC hdc, int x, int y, int w, int h, int r,
     if (border != fill) DeleteObject(hPen);
 }
 
+/* Draw a dashboard KPI summary card with a title, big value, and subtitle. */
 void drawCard(HDC hdc, int x, int y, int w, int h,
               const char *title, const char *value, const char *sub,
               COLORREF accent) {
@@ -90,11 +95,13 @@ void drawCard(HDC hdc, int x, int y, int w, int h,
     SelectObject(hdc, hOld);
 }
 
+/* Update the text shown in the bottom status bar. */
 void setStatus(const char *msg) {
     if (g_app.hStatus)
         SetWindowText(g_app.hStatus, msg);
 }
 
+/* Repopulate the transactions ListView from g_app.txns. */
 void refreshList(void) {
     HWND hList = g_app.hList;
     if (!hList) return;
@@ -122,6 +129,7 @@ void refreshList(void) {
     }
 }
 
+/* Repopulate the history ListView in reverse chronological order (with optional ID filter). */
 void refreshHistoryList(void) {
     HWND hHist = g_app.hHistList;
     if (!hHist) return;
@@ -155,6 +163,7 @@ void refreshHistoryList(void) {
     }
 }
 
+/* Compute monthly/annual What-If savings from current Forecast UI inputs and repaint. */
 void runForecastCalculation(void) {
     if (!g_app.hFcCatCombo || !g_app.hFcCutEdit) return;
 
@@ -183,6 +192,7 @@ void runForecastCalculation(void) {
         InvalidateRect(g_app.hContent, NULL, TRUE);
 }
 
+/* Show/hide page-specific controls for the active navigation page and trigger repaint. */
 void updatePageLayout(void) {
     int pg = g_app.currentPage;
 

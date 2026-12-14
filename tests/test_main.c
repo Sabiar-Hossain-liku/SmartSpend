@@ -26,6 +26,7 @@ static int g_tests_passed = 0;
     printf("PASS\n"); \
 } while(0)
 
+/* Return 1 if the binary file at path contains the given text substring. */
 static int fileContainsText(const char *path, const char *text) {
     FILE *file = fopen(path, "rb");
     if (file == NULL) return 0;
@@ -55,6 +56,7 @@ static int fileContainsText(const char *path, const char *text) {
     return found;
 }
 
+/* Verify DPAPI encryption/decryption and plaintext migration in secure_storage. */
 void test_secure_storage_and_legacy_migration(void) {
     const char *path = "tests_output/test_secure_migration.dat";
     system("if not exist tests_output mkdir tests_output 2>nul");
@@ -82,6 +84,7 @@ void test_secure_storage_and_legacy_migration(void) {
     remove(path);
 }
 
+/* Verify date/time formatting and month comparison helpers. */
 void test_common_date_utils(void) {
     char buf[32];
     char dtBuf[32];
@@ -111,6 +114,7 @@ void test_common_date_utils(void) {
     assert(sameMonth(t1, t3) == 0);
 }
 
+/* Verify adding, finding, updating, and deleting transactions. */
 void test_transaction_crud(void) {
     TransactionList list;
     initList(&list);
@@ -149,6 +153,7 @@ void test_transaction_crud(void) {
     assert(list.count == 0);
 }
 
+/* Verify category initialization, lookup, insertion, and collection. */
 void test_category_operations(void) {
     char cats[MAX_CATEGORIES][MAX_CAT_LEN];
     int count = 0;
@@ -168,6 +173,7 @@ void test_category_operations(void) {
     assert(count == prevCount + 1);
 }
 
+/* Verify total spending, top category, What-If savings, and recurring bills. */
 void test_insights_and_whatif(void) {
     TransactionList list;
     initList(&list);
@@ -205,6 +211,7 @@ void test_insights_and_whatif(void) {
     freeList(&list);
 }
 
+/* Verify setting budget limits and detecting over-budget spending. */
 void test_budget_operations(void) {
     BudgetList budgets;
     budgets.count = 0;
@@ -225,6 +232,7 @@ void test_budget_operations(void) {
     freeList(&txns);
 }
 
+/* Verify CSV and plaintext report generation. */
 void test_export_operations(void) {
     TransactionList txns;
     initList(&txns);
@@ -248,6 +256,7 @@ void test_export_operations(void) {
     freeList(&txns);
 }
 
+/* Verify username validation, registration, duplicate checks, and login. */
 void test_auth_registration_and_login(void) {
     system("if not exist tests_output mkdir tests_output 2>nul");
     remove("tests_output/test_users.dat");
@@ -281,6 +290,7 @@ void test_auth_registration_and_login(void) {
     setUsersFile(NULL);
 }
 
+/* Verify history recording, edit diffs, backfilling, and per-user persistence. */
 void test_entry_history_and_persistence(void) {
     TransactionList txns;
     HistoryList hist;
@@ -329,6 +339,7 @@ void test_entry_history_and_persistence(void) {
     freeHistory(&reloaded);
 }
 
+/* Run all SmartSpend unit tests and return 0 if every test passes. */
 int main(void) {
     printf("=== SmartSpend Unit Tests ===\n");
     RUN_TEST(test_common_date_utils);

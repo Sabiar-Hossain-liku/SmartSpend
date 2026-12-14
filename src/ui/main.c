@@ -108,6 +108,7 @@ static EntryHistData  g_entryHistData;
 static AuthDialogData g_authData;
 
 /* ── Sample data ──────────────────────────────────────── */
+/* Populate list with sample expenses for demo/testing (--sample). */
 static void addSampleData(TransactionList *list) {
     time_t now    = time(NULL);
     time_t oneDay = 86400;
@@ -127,6 +128,7 @@ static void addSampleData(TransactionList *list) {
 }
 
 /* ── Load / Unload active user's workspace ────────────── */
+/* Load the signed-in user's transactions, budgets, and history into g_app. */
 static void loadUserWorkspace(const User *user) {
     g_app.currentUser = *user;
     g_app.isLoggedIn  = 1;
@@ -192,6 +194,7 @@ static void loadUserWorkspace(const User *user) {
 }
 
 /* ── Modal dialog helper ──────────────────────────────── */
+/* Display a centered modal dialog window and run its message loop until closed. */
 static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h) {
     int cx, cy;
     if (parent && IsWindowVisible(parent)) {
@@ -230,6 +233,7 @@ static void showModal(HWND parent, WNDPROC proc, const char *title, int w, int h
 }
 
 /* ── Auth (Login & Registration) Dialog ───────────────── */
+/* Toggle Login vs. Register controls and labels inside the authentication dialog. */
 static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
                              HWND hLblName, HWND hName,
                              HWND hLblPass2, HWND hPass2,
@@ -248,6 +252,7 @@ static void updateAuthModeUI(HWND hwnd, HWND hBtnLoginTab, HWND hBtnRegTab,
     SetWindowText(hErr, "");
 }
 
+/* Window procedure for the modal Login / Registration dialog. */
 static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
                                     WPARAM wParam, LPARAM lParam) {
     static HWND hBtnLoginTab, hBtnRegTab;
@@ -446,6 +451,7 @@ static LRESULT CALLBACK AuthWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── Add / Edit Transaction dialog ────────────────────── */
+/* Window procedure for the Add / Edit Transaction modal dialog. */
 static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
                                         WPARAM wParam, LPARAM lParam) {
     static HWND hDesc, hAmt, hCat, hDate, hRecur;
@@ -590,6 +596,7 @@ static LRESULT CALLBACK AddTransWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── Per-Entry History Modal Dialog ───────────────────── */
+/* Window procedure for the per-entry Change History modal dialog. */
 static LRESULT CALLBACK EntryHistWndProc(HWND hwnd, UINT msg,
                                          WPARAM wParam, LPARAM lParam) {
     static HWND hLV;
@@ -662,6 +669,7 @@ static LRESULT CALLBACK EntryHistWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── Set Budget dialog ────────────────────────────────── */
+/* Window procedure for the Set Category Monthly Budget modal dialog. */
 static LRESULT CALLBACK SetBudgetWndProc(HWND hwnd, UINT msg,
                                          WPARAM wParam, LPARAM lParam) {
     static HWND hCat, hLimit;
@@ -745,6 +753,7 @@ static LRESULT CALLBACK SetBudgetWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── Open Entry History Modal for selected transaction ── */
+/* Open the Entry History modal for the currently selected transaction row. */
 static void openSelectedEntryHistory(HWND hwnd) {
     int sel = ListView_GetNextItem(g_app.hList, -1, LVNI_SELECTED);
     if (sel < 0) {
@@ -772,6 +781,7 @@ static void openSelectedEntryHistory(HWND hwnd) {
 }
 
 /* ── Content Window Procedure ─────────────────────────── */
+/* Window procedure for the right-hand content area (painting, layout, notifications). */
 static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
                                        WPARAM wParam, LPARAM lParam) {
     switch (msg) {
@@ -1235,6 +1245,7 @@ static LRESULT CALLBACK ContentWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── Main Window Procedure ────────────────────────────── */
+/* Create an owner-drawn sidebar navigation button at (x, y). */
 static void createNavButton(HINSTANCE hInst, int idx, const char *label, int x, int y) {
     g_app.hNavBtns[idx] = CreateWindowEx(
         0, "BUTTON", label,
@@ -1245,6 +1256,7 @@ static void createNavButton(HINSTANCE hInst, int idx, const char *label, int x, 
     );
 }
 
+/* Window procedure for the top-level window (sidebar, menus, commands, lifecycle). */
 static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
                                     WPARAM wParam, LPARAM lParam) {
     static HBRUSH hSidebarBrush = NULL;
@@ -1785,6 +1797,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg,
 }
 
 /* ── WinMain Entry Point ──────────────────────────────── */
+/* Application entry point: handle --sample / --cli modes or launch the Win32 GUI. */
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev,
                    LPSTR lpCmd, int nCmdShow) {
     (void)hPrev;

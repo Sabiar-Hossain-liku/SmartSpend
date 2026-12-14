@@ -4,6 +4,7 @@
 #include <time.h>
 #include <string.h>
 
+/* Write all transactions to a CSV file; returns 1 on success. */
 int exportCSV(const TransactionList *list, const char *filename) {
     FILE *f = fopen(filename, "w");
     if (f == NULL) return 0;
@@ -22,6 +23,7 @@ int exportCSV(const TransactionList *list, const char *filename) {
     return 1;
 }
 
+/* Write a plain-text financial summary, budget status, and transaction report. */
 int exportReport(const TransactionList *list, const BudgetList *budgets,
                  const char *filename) {
     FILE *f = fopen(filename, "w");

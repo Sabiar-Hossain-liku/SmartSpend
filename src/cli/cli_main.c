@@ -20,6 +20,7 @@
 #include "cli.h"
 #include "secure_storage.h"
 
+/* Standalone CLI entry point: migrate data, authenticate user, and run the menu loop. */
 int main(int argc, char *argv[]) {
     (void)argc;
     (void)argv;

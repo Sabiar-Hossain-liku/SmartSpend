@@ -7,6 +7,7 @@
 
 static char g_usersFile[256] = USERS_FILE;
 
+/* Override the path to the encrypted users database (NULL resets to default). */
 void setUsersFile(const char *path) {
     if (path != NULL && path[0] != '\0') {
         strncpy(g_usersFile, path, sizeof(g_usersFile) - 1);
@@ -17,10 +18,12 @@ void setUsersFile(const char *path) {
     }
 }
 
+/* Ensure the local data/ directory exists before writing account files. */
 static void ensureUsersDir(void) {
     system("if not exist data mkdir data 2>nul");
 }
 
+/* Copy a field string while replacing pipe/newline delimiters with spaces. */
 static void cleanField(const char *src, char *dst, int maxLen) {
     int j = 0;
     if (src == NULL) {
@@ -63,6 +66,7 @@ void hashPassword(const char *username, const char *password,
     snprintf(outHash, outLen, "%016llx%08llx", h1, h2 & 0xFFFFFFFFULL);
 }
 
+/* Return 1 if username has valid length (3-31) and allowed characters. */
 int isValidUsername(const char *username) {
     if (username == NULL) return 0;
     int len = (int)strlen(username);
@@ -76,6 +80,7 @@ int isValidUsername(const char *username) {
     return 1;
 }
 
+/* Parse a pipe-delimited user record line into a User struct. */
 static int parseUserLine(const char *line, User *u) {
     char copy[512];
     strncpy(copy, line, sizeof(copy) - 1);
@@ -110,6 +115,7 @@ static int parseUserLine(const char *line, User *u) {
     return 1;
 }
 
+/* Return 1 if username exists, 0 if missing, or -1 on storage read error. */
 int userExists(const char *username) {
     if (username == NULL || username[0] == '\0') return 0;
     char *contents;
@@ -143,6 +149,7 @@ int userExists(const char *username) {
     return found;
 }
 
+/* Return the total number of registered users, or -1 on storage error. */
 int countUsers(void) {
     char *contents;
     size_t length;
@@ -172,6 +179,7 @@ int countUsers(void) {
     return count;
 }
 
+/* Copy an error message into errMsg if a non-empty buffer was provided. */
 static void setErr(char *errMsg, int errLen, const char *msg) {
     if (errMsg && errLen > 0) {
         strncpy(errMsg, msg, errLen - 1);
@@ -179,6 +187,7 @@ static void setErr(char *errMsg, int errLen, const char *msg) {
     }
 }
 
+/* Validate credentials and create a new encrypted user record. */
 int registerUser(const char *username, const char *displayName,
                  const char *password, char *errMsg, int errLen) {
     if (!isValidUsername(username)) {
@@ -254,6 +263,7 @@ int registerUser(const char *username, const char *displayName,
     return 1;
 }
 
+/* Verify username and password against stored records and populate outUser. */
 int loginUser(const char *username, const char *password,
               User *outUser, char *errMsg, int errLen) {
     if (username == NULL || username[0] == '\0' ||

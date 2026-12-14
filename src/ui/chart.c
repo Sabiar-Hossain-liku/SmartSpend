@@ -6,6 +6,7 @@
 #include <string.h>
 #include <time.h>
 
+/* Render a vertical bar chart with labels, gridline, and current-month highlight. */
 void drawBarChart(HDC hdc, RECT rect, double *values, const char **labels,
                   int count, const char *title) {
     if (count <= 0) return;
@@ -116,6 +117,7 @@ void drawBarChart(HDC hdc, RECT rect, double *values, const char **labels,
     SelectObject(hdc, hOld);
 }
 
+/* Render horizontal budget progress bars with color-coded status indicators. */
 void drawBudgetBars(HDC hdc, RECT rect, const TransactionList *list,
                     const BudgetList *budgets) {
     int x  = rect.left  + 16;

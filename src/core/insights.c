@@ -4,6 +4,7 @@
 #include <time.h>
 #include <stdlib.h>
 
+/* Sum the amounts of all recorded transactions. */
 double totalSpent(const TransactionList *list) {
     double total = 0.0;
     for (int i = 0; i < list->count; i++)
@@ -11,6 +12,7 @@ double totalSpent(const TransactionList *list) {
     return total;
 }
 
+/* Sum transaction amounts falling in the current calendar month. */
 double spentThisMonth(const TransactionList *list) {
     time_t now = time(NULL);
     double total = 0.0;
@@ -21,6 +23,7 @@ double spentThisMonth(const TransactionList *list) {
     return total;
 }
 
+/* Sum all transaction amounts belonging to the given category. */
 double spentByCategory(const TransactionList *list, const char *category) {
     double total = 0.0;
     for (int i = 0; i < list->count; i++) {
@@ -30,6 +33,7 @@ double spentByCategory(const TransactionList *list, const char *category) {
     return total;
 }
 
+/* Sum current-month transaction amounts for the given category. */
 double spentThisMonthByCategory(const TransactionList *list, const char *category) {
     time_t now = time(NULL);
     double total = 0.0;
@@ -41,6 +45,7 @@ double spentThisMonthByCategory(const TransactionList *list, const char *categor
     return total;
 }
 
+/* Compute total spending for each of the 12 months in the given year. */
 void monthlyTotals(const TransactionList *list, double totals[12], int year) {
     for (int m = 0; m < 12; m++) totals[m] = 0.0;
     int tmYear = year - 1900;
@@ -51,6 +56,7 @@ void monthlyTotals(const TransactionList *list, double totals[12], int year) {
     }
 }
 
+/* Return the category name with the highest total spending, or "None". */
 const char *topCategory(const TransactionList *list) {
     static char catNames[MAX_CATEGORIES][MAX_CAT_LEN];
     static double catTotals[MAX_CATEGORIES];
